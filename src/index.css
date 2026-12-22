@@ -1,0 +1,674 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", "Noto Sans Malayalam", "Noto Sans Devanagari", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Malayalam", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  /* Default website background: interactive WebGL2 Grainient theme */
+  --cb-sand: #f0e8da;
+  --cb-paper: #fbfaf7;
+  --cb-lilac: #ece8f3;
+  --cb-canvas-color: #240459;
+  --cb-canvas: linear-gradient(135deg, #240459 0%, #828db3 38%, #3b82f6 65%, #94a3b8 84%, #aab4fe 100%);
+  --cb-surface: rgba(252, 251, 249, 0.94);
+  --cb-surface-solid: #faf9f5;
+  --cb-surface-alt: #f1ece2;
+  --cb-ink: #1e1b18;
+  --cb-ink-muted: #5c5550;
+  --cb-ink-subtle: #78706a;
+  --cb-border: rgba(30, 27, 24, 0.12);
+  --cb-border-strong: rgba(30, 27, 24, 0.22);
+  --cb-accent: #3b82f6;
+  --cb-accent-hover: #2563eb;
+  --cb-accent-soft: #eff6ff;
+  --cb-glass-bg: rgba(255, 254, 251, 0.84);
+  --cb-glass-border: rgba(255, 255, 255, 0.85);
+  --cb-glass-shadow: 0 8px 28px rgba(36, 4, 89, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  /* Chrome & hero tokens sitting over the animated Grainient backdrop */
+  --cb-chrome-bg: rgba(20, 14, 46, 0.45);
+  --cb-chrome-footer-bg: rgba(20, 14, 46, 0.64);
+  --cb-chrome-border: rgba(170, 180, 254, 0.22);
+  --cb-chrome-ink: #f8fafc;
+  --cb-chrome-muted: rgba(226, 232, 240, 0.9);
+  --cb-chrome-subtle: rgba(170, 180, 254, 0.86);
+  --cb-chrome-hover: rgba(255, 255, 255, 0.14);
+  --cb-chrome-btn-bg: rgba(255, 255, 255, 0.12);
+  --cb-chrome-btn-border: rgba(170, 180, 254, 0.3);
+  --cb-chrome-btn-ink: #f8fafc;
+  --cb-chrome-accent: #aab4fe;
+  --cb-curb-line: rgba(170, 180, 254, 0.34);
+}
+
+[data-surface="sand"] {
+  --cb-canvas-color: #eee4d2;
+  --cb-canvas: linear-gradient(145deg, #eee4d2 0%, #f5eee0 55%, #eae1cf 100%);
+  --cb-surface: rgba(248, 242, 231, 0.9);
+  --cb-surface-solid: #f6f0e4;
+  --cb-surface-alt: #e8decb;
+  --cb-accent: #5a432c;
+  --cb-accent-hover: #42301e;
+  --cb-accent-soft: #eae0cf;
+  --cb-glass-bg: rgba(248, 241, 228, 0.76);
+  --cb-glass-border: rgba(255, 250, 240, 0.78);
+
+  --cb-chrome-bg: rgba(248, 242, 231, 0.84);
+  --cb-chrome-footer-bg: rgba(248, 242, 231, 0.88);
+  --cb-chrome-border: rgba(30, 27, 24, 0.11);
+  --cb-chrome-ink: #1e1b18;
+  --cb-chrome-muted: #5c5550;
+  --cb-chrome-subtle: #78706a;
+  --cb-chrome-hover: rgba(255, 255, 255, 0.55);
+  --cb-chrome-btn-bg: rgba(248, 241, 228, 0.76);
+  --cb-chrome-btn-border: rgba(255, 250, 240, 0.85);
+  --cb-chrome-btn-ink: #1e1b18;
+  --cb-chrome-accent: #5a432c;
+  --cb-curb-line: rgba(30, 27, 24, 0.14);
+}
+
+[data-surface="paper"] {
+  --cb-canvas-color: #f8f7f4;
+  --cb-canvas: linear-gradient(160deg, #fcfcfa 0%, #f8f7f4 55%, #f5f4f0 100%);
+  --cb-surface: rgba(255, 255, 255, 0.94);
+  --cb-surface-solid: #ffffff;
+  --cb-surface-alt: #f2f1ed;
+  --cb-accent: #22201e;
+  --cb-accent-hover: #0e0d0c;
+  --cb-accent-soft: #eceae5;
+  --cb-glass-bg: rgba(255, 255, 255, 0.82);
+  --cb-glass-border: rgba(255, 255, 255, 0.94);
+
+  --cb-chrome-bg: rgba(255, 255, 255, 0.88);
+  --cb-chrome-footer-bg: rgba(255, 255, 255, 0.92);
+  --cb-chrome-border: rgba(30, 27, 24, 0.11);
+  --cb-chrome-ink: #1e1b18;
+  --cb-chrome-muted: #5c5550;
+  --cb-chrome-subtle: #78706a;
+  --cb-chrome-hover: rgba(30, 27, 24, 0.06);
+  --cb-chrome-btn-bg: rgba(255, 255, 255, 0.82);
+  --cb-chrome-btn-border: rgba(30, 27, 24, 0.12);
+  --cb-chrome-btn-ink: #1e1b18;
+  --cb-chrome-accent: #22201e;
+  --cb-curb-line: rgba(30, 27, 24, 0.14);
+}
+
+[data-surface="lilac"] {
+  --cb-canvas-color: #f0ecf7;
+  --cb-canvas: linear-gradient(140deg, #f0ecf7 0%, #f5f2fa 52%, #e9e3f2 100%);
+  --cb-surface: rgba(250, 248, 253, 0.9);
+  --cb-surface-solid: #f8f6fc;
+  --cb-surface-alt: #e8e2f2;
+  --cb-accent: #45356b;
+  --cb-accent-hover: #322552;
+  --cb-accent-soft: #e5ddf3;
+  --cb-glass-bg: rgba(246, 243, 252, 0.78);
+  --cb-glass-border: rgba(255, 255, 255, 0.84);
+
+  --cb-chrome-bg: rgba(246, 243, 252, 0.84);
+  --cb-chrome-footer-bg: rgba(246, 243, 252, 0.88);
+  --cb-chrome-border: rgba(30, 27, 24, 0.11);
+  --cb-chrome-ink: #1e1b18;
+  --cb-chrome-muted: #5c5550;
+  --cb-chrome-subtle: #78706a;
+  --cb-chrome-hover: rgba(255, 255, 255, 0.58);
+  --cb-chrome-btn-bg: rgba(246, 243, 252, 0.78);
+  --cb-chrome-btn-border: rgba(255, 255, 255, 0.88);
+  --cb-chrome-btn-ink: #1e1b18;
+  --cb-chrome-accent: #45356b;
+  --cb-curb-line: rgba(30, 27, 24, 0.14);
+}
+
+[data-surface="custom"] {
+  --cb-canvas-color: var(--cb-custom-bg, #e6dfd5);
+  --cb-canvas: var(--cb-custom-bg, #e6dfd5);
+  --cb-surface: rgba(255, 255, 255, 0.9);
+  --cb-surface-solid: #faf9f6;
+  --cb-surface-alt: rgba(30, 27, 24, 0.06);
+  --cb-accent: #3d3552;
+  --cb-accent-hover: #292238;
+  --cb-accent-soft: rgba(61, 53, 82, 0.1);
+  --cb-glass-bg: rgba(255, 255, 255, 0.78);
+  --cb-glass-border: rgba(255, 255, 255, 0.88);
+
+  --cb-chrome-bg: var(--cb-custom-chrome-bg, rgba(255, 255, 255, 0.82));
+  --cb-chrome-footer-bg: var(--cb-custom-chrome-bg, rgba(255, 255, 255, 0.88));
+  --cb-chrome-border: var(--cb-custom-chrome-border, rgba(30, 27, 24, 0.12));
+  --cb-chrome-ink: var(--cb-custom-chrome-ink, #1e1b18);
+  --cb-chrome-muted: var(--cb-custom-chrome-muted, #5c5550);
+  --cb-chrome-subtle: var(--cb-custom-chrome-muted, #78706a);
+  --cb-chrome-hover: rgba(30, 27, 24, 0.08);
+  --cb-chrome-btn-bg: rgba(255, 255, 255, 0.76);
+  --cb-chrome-btn-border: rgba(30, 27, 24, 0.16);
+  --cb-chrome-btn-ink: #1e1b18;
+  --cb-chrome-accent: #3d3552;
+  --cb-curb-line: rgba(30, 27, 24, 0.16);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: var(--font-sans);
+  color: var(--cb-ink);
+  background-color: var(--cb-canvas-color);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.cb-wallpaper-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--cb-canvas);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Liquid GlassSurface styling for buttons (category radio buttons excluded) */
+.cb-glass-surface {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow:
+    0 8px 32px rgba(31, 38, 135, 0.16),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 18px rgba(255, 255, 255, 0.08);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.frosted-btn {
+  background: rgba(255, 255, 255, 0.42);
+  backdrop-filter: blur(12px) saturate(1.8) brightness(1.06);
+  -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  box-shadow:
+    0 6px 24px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.32),
+    inset 0 0 14px rgba(255, 255, 255, 0.22);
+  color: var(--cb-ink);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.frosted-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.56);
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 10px 30px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.45),
+    inset 0 0 18px rgba(255, 255, 255, 0.3);
+}
+
+.frosted-btn:active {
+  transform: translateY(0) scale(0.97);
+}
+
+/* Liquid GlassSurface chrome buttons over the Grainient background */
+.frosted-btn-chrome {
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(12px) saturate(1.85) brightness(1.12);
+  -webkit-backdrop-filter: blur(12px) saturate(1.85) brightness(1.12);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow:
+    0 8px 28px rgba(10, 14, 40, 0.24),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 16px rgba(255, 255, 255, 0.1);
+  color: var(--cb-chrome-btn-ink);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.frosted-btn-chrome:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.52);
+  box-shadow:
+    0 12px 34px rgba(10, 14, 40, 0.3),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 22px rgba(255, 255, 255, 0.16);
+}
+
+.frosted-btn-chrome:active {
+  transform: translateY(0) scale(0.97);
+}
+
+/* Primary accent buttons: tinted liquid glass so white labels stay sharp everywhere */
+button[class*="bg-[var(--cb-accent)]"] {
+  background: color-mix(in srgb, var(--cb-accent) 76%, rgba(255, 255, 255, 0.14));
+  backdrop-filter: blur(12px) saturate(1.85);
+  -webkit-backdrop-filter: blur(12px) saturate(1.85);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--cb-accent) 30%, transparent),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 14px rgba(255, 255, 255, 0.12);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+button[class*="bg-[var(--cb-accent)]"]:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--cb-accent-hover) 82%, rgba(255, 255, 255, 0.16));
+  border-color: rgba(255, 255, 255, 0.58);
+  box-shadow:
+    0 12px 30px color-mix(in srgb, var(--cb-accent) 36%, transparent),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.65),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.28);
+}
+
+button[class*="bg-[var(--cb-accent)]"]:active {
+  transform: translateY(0) scale(0.97);
+}
+
+/* Optional subtle glass style for plain dropdown / menu / drawer action buttons */
+button.cb-glass-btn {
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(12px) saturate(1.8);
+  -webkit-backdrop-filter: blur(12px) saturate(1.8);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  box-shadow:
+    0 6px 20px rgba(10, 14, 40, 0.14),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.18);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease, box-shadow 180ms ease;
+}
+
+button.cb-glass-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+button.cb-glass-btn:active {
+  transform: translateY(0) scale(0.97);
+}
+
+/* Apply subtle liquid-glass sheen without over-warping tiny icons */
+@supports (backdrop-filter: url(#cb-glass-distortion)) {
+  .frosted-btn-chrome {
+    backdrop-filter: blur(14px) saturate(1.9) brightness(1.12);
+  }
+}
+
+.frosted-panel {
+  background: var(--cb-surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--cb-border);
+}
+
+/* Center-outward pixel grid entrance animation (2s total) */
+@keyframes cb-pixel-reveal {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.25);
+  }
+}
+
+@keyframes cb-mark-pulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes cb-overlay-fade {
+  0%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.cb-pixel-tile {
+  animation: cb-pixel-reveal 820ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cb-entrance-mark {
+  animation: cb-mark-pulse 1850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cb-entrance-overlay {
+  animation: cb-overlay-fade 2000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Sliding shop doors */
+.cb-door-left {
+  transform: translateX(0%);
+  transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cb-door-right {
+  transform: translateX(0%);
+  transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cb-doors-open .cb-door-left {
+  transform: translateX(-102%);
+}
+
+.cb-doors-open .cb-door-right {
+  transform: translateX(102%);
+}
+
+/* Storefront awning subtle striped pattern */
+.cb-awning-stripes {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.22) 0px,
+    rgba(255, 255, 255, 0.22) 18px,
+    transparent 18px,
+    transparent 36px
+  );
+}
+
+/* Shop street subtle paving line */
+.cb-street-curb {
+  background-image: linear-gradient(
+    90deg,
+    var(--cb-curb-line) 0%,
+    var(--cb-curb-line) 48%,
+    transparent 48%,
+    transparent 100%
+  );
+  background-size: 64px 2px;
+  background-repeat: repeat-x;
+}
+
+/* Focus accessibility */
+:focus-visible {
+  outline: 2px solid var(--cb-accent);
+  outline-offset: 2px;
+}
+
+/*
+ * From Uiverse.io by Cksunandh - https://uiverse.io/Cksunandh/empty-duck-87
+ * MIT License, Copyright (c) Cksunandh (Sunandh ck)
+ */
+.cb-uiverse-radio-group {
+  --transDur: 0.3s;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  padding: 0.5em 0 0.75em;
+  overflow-x: auto;
+  width: 100%;
+}
+
+.cb-uiverse-radio-form {
+  display: flex;
+  gap: 0.1em;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: 0 0.25em;
+}
+
+.cb-uiverse-radio-label {
+  min-width: 100px;
+  flex: 1 0 auto;
+  position: relative;
+  display: block;
+  text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cb-uiverse-radio-input {
+  background-image: linear-gradient(
+    #ffffff 33%,
+    #414751 58%,
+    #837b52,
+    #c5baa1,
+    #c3adaa
+  );
+  border-radius: 0;
+  box-shadow:
+    0.1em 0 0 #2726267f inset,
+    -0.1em 0 0 #27262600 inset,
+    0 0.1em 0 #afa490 inset,
+    0 -0.1em 0 #ffffff3f,
+    0 0.2em 0.5em #0000007f,
+    0 -0.1em 0 #926086 inset,
+    -0.1em -0.2em 0 #ffffff7f inset;
+  cursor: pointer;
+  display: block;
+  margin-bottom: 0.5em;
+  width: 100%;
+  height: 0.8em;
+  transition: box-shadow var(--transDur) ease-in-out;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+
+.cb-uiverse-radio-input:checked {
+  background-image: linear-gradient(
+    #ffffff 33%,
+    #414751 58%,
+    #827a7b,
+    #c0b6ac,
+    #c3adaa
+  );
+  box-shadow:
+    0.1em 0 0 #272626af inset,
+    -0.1em 0 0 #272626 inset,
+    0 0.1em 0 #847a62 inset,
+    0 -0.1em 0 #ffffff3f,
+    0 0.1em 0 #ffffff7f,
+    0 -0.1em 0 #722257 inset,
+    -0.1em -0.2em 0 #ffffff7f inset;
+}
+
+.cb-uiverse-radio-input + span {
+  display: block;
+  padding: 0 0.55em;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: var(--cb-chrome-ink);
+  opacity: 0.65;
+  transition: opacity var(--transDur) ease-in-out;
+}
+
+.cb-uiverse-radio-input:checked + span {
+  opacity: 1;
+}
+
+.cb-uiverse-radio-input:focus {
+  outline: transparent;
+}
+
+.cb-uiverse-radio-input:focus-visible {
+  outline: 2px solid var(--cb-accent);
+  outline-offset: 2px;
+}
+
+.cb-uiverse-radio-label:first-child .cb-uiverse-radio-input {
+  border-radius: 0.4em 0 0 0.4em;
+}
+
+.cb-uiverse-radio-label:last-child .cb-uiverse-radio-input {
+  border-radius: 0 0.4em 0.4em 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .cb-uiverse-radio-input {
+    background-image: linear-gradient(
+      #ffffff 33%,
+      #414751 58%,
+      #837b52,
+      #c5baa1,
+      #c3adaa
+    );
+    box-shadow:
+      0.1em 0 0 #2726267f inset,
+      -0.1em 0 0 #27262600 inset,
+      0 0.1em 0 #afa490 inset,
+      0 -0.1em 0 #0000001f,
+      0 0.2em 0.5em #0000007f,
+      0 -0.1em 0 #926086 inset,
+      -0.1em -0.2em 0 #ffffff7f inset;
+  }
+
+  .cb-uiverse-radio-input:checked {
+    background-image: linear-gradient(
+      #ffffff 33%,
+      #414751 58%,
+      #827a7b,
+      #c0b6ac,
+      #c3adaa
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-pixel-tile,
+  .cb-entrance-mark,
+  .cb-entrance-overlay {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+  .cb-door-left,
+  .cb-door-right,
+  .cb-uiverse-radio-input,
+  .cb-uiverse-radio-input + span {
+    transition-duration: 1ms !important;
+  }
+}
+
+/*
+ * From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/brave-hound-66
+ * MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati)
+ */
+.cb-uiverse-search-outer {
+  position: relative;
+  background: linear-gradient(135deg, rgb(179, 208, 253) 0%, rgb(164, 202, 248) 100%);
+  border-radius: 1000px;
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  z-index: 0;
+  flex: 1 1 260px;
+  min-width: 230px;
+  width: 100%;
+  margin: 0;
+}
+
+.cb-uiverse-search-inner {
+  position: relative;
+  width: 615.3px;
+  height: 41px;
+  border-radius: 50px;
+  background: linear-gradient(135deg, rgb(218, 232, 247) 0%, rgb(214, 229, 247) 100%);
+  padding: 5px;
+  display: flex;
+  align-items: center;
+}
+
+.cb-uiverse-search-inner::after,
+.cb-uiverse-search-inner::before {
+  content: "";
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  position: absolute;
+}
+
+.cb-uiverse-search-inner::before {
+  top: -1px;
+  left: -1px;
+  background: linear-gradient(0deg, rgb(218, 232, 247) 0%, rgb(255, 255, 255) 100%);
+  z-index: -1;
+}
+
+.cb-uiverse-search-inner::after {
+  bottom: -1px;
+  right: -1px;
+  background: linear-gradient(0deg, rgb(163, 206, 255) 0%, rgb(211, 232, 255) 100%);
+  box-shadow:
+    rgba(79, 156, 232, 0.7019607843) 3px 3px 5px 0px,
+    rgba(79, 156, 232, 0.7019607843) 5px 5px 20px 0px;
+  z-index: -2;
+}
+
+.cb-uiverse-search-input {
+  padding: 10px 14px;
+  width: 100%;
+  min-width: 0;
+  background: linear-gradient(135deg, rgb(218, 232, 247) 0%, rgb(214, 229, 247) 100%);
+  border: none;
+  color: #9EBCD9;
+  font-size: 20px;
+  border-radius: 50px;
+}
+
+.cb-uiverse-search-input::placeholder {
+  color: #9EBCD9;
+  opacity: 0.85;
+}
+
+.cb-uiverse-search-input:focus {
+  outline: none;
+  background: linear-gradient(135deg, rgb(239, 247, 255) 0%, rgb(214, 229, 247) 100%);
+}
+
+.cb-uiverse-search-icon {
+  width: 50px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  cursor: pointer;
+  border-left: 2px solid white;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: 50%;
+  padding-left: 12px;
+  margin-right: 10px;
+}
+
+.cb-uiverse-search-icon:hover {
+  border-left: 3px solid white;
+}
+
+.cb-uiverse-search-icon path {
+  fill: white;
+}
+

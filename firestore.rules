@@ -1,0 +1,392 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'clientbucket0@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] is number;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'preferredLanguage',
+          'preferredSurface', 'ageConfirmedOver12', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'preferredLanguage',
+          'preferredSurface', 'ageConfirmedOver12', 'country', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.preferredLanguage in ['en', 'ml', 'hi']
+        && data.preferredSurface in ['mix', 'sand', 'paper', 'lilac']
+        && data.ageConfirmedOver12 is bool
+        && isOptionalString(data, 'country', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserFile(data) {
+      return data.keys().hasAll([
+          'ownerId', 'fileName', 'mimeType', 'sizeBytes', 'fileKind', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fileName', 'mimeType', 'sizeBytes', 'fileKind',
+          'storageUrl', 'storagePath', 'contentPreview', 'createdAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 25000000
+        && data.fileKind in ['document', 'image', 'filter', 'export']
+        && isOptionalString(data, 'storageUrl', 1000)
+        && isOptionalString(data, 'storagePath', 300)
+        && isOptionalString(data, 'contentPreview', 4000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStore(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'name', 'tagline', 'description', 'category',
+          'country', 'interiorTheme', 'hasOfflineStore', 'status',
+          'ageConfirmedOver12', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'name', 'tagline', 'description', 'category',
+          'country', 'region', 'imageUrl', 'accentColor', 'interiorTheme',
+          'contactEmail', 'contactPhone', 'websiteUrl', 'socialHandle',
+          'hasOfflineStore', 'locationAddress', 'locationCity', 'locationLat',
+          'locationLng', 'items', 'categoryClips', 'status', 'aiRiskReason',
+          'aiMatchedSkill', 'ageConfirmedOver12', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 200
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 1500
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
+        && isOptionalString(data, 'region', 80)
+        && isOptionalString(data, 'imageUrl', 500)
+        && isOptionalString(data, 'accentColor', 24)
+        && data.interiorTheme in ['sand', 'paper', 'lilac']
+        && isOptionalString(data, 'contactEmail', 160)
+        && isOptionalString(data, 'contactPhone', 40)
+        && isOptionalString(data, 'websiteUrl', 300)
+        && isOptionalString(data, 'socialHandle', 80)
+        && data.hasOfflineStore is bool
+        && isOptionalString(data, 'locationAddress', 240)
+        && isOptionalString(data, 'locationCity', 80)
+        && isOptionalNumber(data, 'locationLat')
+        && isOptionalNumber(data, 'locationLng')
+        && (!('items' in data) || (data.items is list && data.items.size() <= 12))
+        && (!('categoryClips' in data) || (data.categoryClips is list && data.categoryClips.size() <= 8 && (data.categoryClips.size() == 0 || data.categoryClips[0] is string)))
+        && data.status in ['approved', 'hold', 'removed', 'banned']
+        && isOptionalString(data, 'aiRiskReason', 500)
+        && isOptionalString(data, 'aiMatchedSkill', 120)
+        && data.ageConfirmedOver12 is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'storeId', 'authorId', 'authorName', 'rating', 'comment', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'authorId', 'authorName', 'rating', 'comment', 'status',
+          'aiRiskReason', 'aiMatchedSkill', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && isValidId(data.storeId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 2 && data.comment.size() <= 800
+        && data.status in ['approved', 'hold', 'removed']
+        && isOptionalString(data, 'aiRiskReason', 400)
+        && isOptionalString(data, 'aiMatchedSkill', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'targetType', 'targetId', 'targetName', 'reason', 'reporterId', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'targetType', 'targetId', 'targetName', 'reason', 'details', 'reporterId', 'status', 'createdAt'
+        ])
+        && data.targetType in ['store', 'review']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 140
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 100
+        && isOptionalString(data, 'details', 600)
+        && data.reporterId is string && isValidId(data.reporterId)
+        && data.status in ['open', 'resolved', 'dismissed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAiSkill(data) {
+      return data.keys().hasAll([
+          'name', 'category', 'isHero', 'description', 'playbookRule',
+          'defaultAction', 'examplesCount', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'category', 'isHero', 'description', 'playbookRule',
+          'defaultAction', 'keywords', 'examplesCount', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && data.isHero is bool
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 600
+        && data.playbookRule is string && data.playbookRule.size() >= 4 && data.playbookRule.size() <= 800
+        && data.defaultAction in ['approve', 'hold', 'remove', 'ask_admin']
+        && (!('keywords' in data) || (data.keywords is list && data.keywords.size() <= 20 && (data.keywords.size() == 0 || data.keywords[0] is string)))
+        && data.examplesCount is number && data.examplesCount >= 0
+        && data.source in ['core', 'learned']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiDecision(data) {
+      return data.keys().hasAll([
+          'targetType', 'targetId', 'targetName', 'category',
+          'adminDecision', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'targetType', 'targetId', 'targetName', 'category', 'contentSnippet',
+          'routedSkillName', 'aiRecommendation', 'adminQuestion', 'adminDecision',
+          'adminNote', 'learnedSkillName', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.targetType in ['store', 'review', 'question']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 140
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && isOptionalString(data, 'contentSnippet', 800)
+        && isOptionalString(data, 'routedSkillName', 120)
+        && isOptionalString(data, 'aiRecommendation', 300)
+        && isOptionalString(data, 'adminQuestion', 500)
+        && data.adminDecision in ['pending', 'approve', 'hold', 'remove', 'ban']
+        && isOptionalString(data, 'adminNote', 600)
+        && isOptionalString(data, 'learnedSkillName', 120)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'preferredLanguage', 'preferredSurface', 'ageConfirmedOver12', 'country', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /userFiles/{fileId} {
+      allow get: if isValidId(fileId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(fileId)
+        && isValidUserFile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(fileId)
+        && isValidUserFile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fileName', 'contentPreview'
+          ]))
+        );
+      allow delete: if isValidId(fileId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /stores/{storeId} {
+      allow get: if isValidId(storeId) && (
+        existing().status == 'approved' ||
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if resource.data.status == 'approved' ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
+        isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(storeId)
+        && isValidStore(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().ageConfirmedOver12 == true
+        && (incoming().status == 'hold' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(storeId)
+        && isValidStore(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'banned'
+            && existing().status != 'removed'
+            && incoming().status == 'hold'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'tagline', 'description', 'category', 'country', 'region',
+              'imageUrl', 'accentColor', 'interiorTheme', 'contactEmail',
+              'contactPhone', 'websiteUrl', 'socialHandle', 'hasOfflineStore',
+              'locationAddress', 'locationCity', 'locationLat', 'locationLng',
+              'items', 'categoryClips', 'status', 'aiRiskReason', 'aiMatchedSkill',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(storeId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (
+        existing().status == 'approved' ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if resource.data.status == 'approved' ||
+        (isSignedIn() && resource.data.authorId == request.auth.uid) ||
+        isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().authorId == request.auth.uid
+        && (incoming().status == 'hold' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().storeId == existing().storeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(reviewId) && isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && isAdmin();
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    match /aiSkills/{skillId} {
+      allow get: if isValidId(skillId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(skillId)
+        && isValidAiSkill(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(skillId)
+        && isValidAiSkill(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(skillId) && isAdmin();
+    }
+
+    match /aiDecisions/{decisionId} {
+      allow get: if isValidId(decisionId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(decisionId)
+        && isValidAiDecision(incoming())
+        && incoming().ownerId == request.auth.uid
+        && (incoming().adminDecision == 'pending' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(decisionId)
+        && isValidAiDecision(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(decisionId) && isAdmin();
+    }
+  }
+}

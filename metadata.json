@@ -1,0 +1,6 @@
+{
+  "name": "ClientBucket",
+  "description": "A worldwide storefront discovery and directory platform with sliding-door shops, multilingual support, offline store location and navigation, and an adaptive AI safety and skill-playbook moderation studio.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

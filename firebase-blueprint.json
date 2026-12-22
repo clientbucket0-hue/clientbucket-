@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Authorized administrator registry record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account information and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "ml", "hi"] },
+        "preferredSurface": { "type": "string", "enum": ["mix", "sand", "paper", "lilac"] },
+        "ageConfirmedOver12": { "type": "boolean" },
+        "country": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "preferredLanguage", "preferredSurface", "ageConfirmedOver12", "createdAt", "updatedAt"]
+    },
+    "UserFile": {
+      "title": "UserFile",
+      "description": "User-owned file metadata and saved shop street filters.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sizeBytes": { "type": "number" },
+        "fileKind": { "type": "string", "enum": ["document", "image", "filter", "export"] },
+        "storageUrl": { "type": "string", "maxLength": 1000 },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "contentPreview": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "fileName", "mimeType", "sizeBytes", "fileKind", "createdAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Independent seller storefront listing on ClientBucket.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "tagline": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 4, "maxLength": 1500 },
+        "category": { "type": "string", "maxLength": 60 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "region": { "type": "string", "maxLength": 80 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "interiorTheme": { "type": "string", "enum": ["sand", "paper", "lilac"] },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "socialHandle": { "type": "string", "maxLength": 80 },
+        "hasOfflineStore": { "type": "boolean" },
+        "locationAddress": { "type": "string", "maxLength": 240 },
+        "locationCity": { "type": "string", "maxLength": 80 },
+        "locationLat": { "type": "number" },
+        "locationLng": { "type": "number" },
+        "items": { "type": "array" },
+        "categoryClips": { "type": "array" },
+        "status": { "type": "string", "enum": ["approved", "hold", "removed", "banned"] },
+        "aiRiskReason": { "type": "string", "maxLength": 500 },
+        "aiMatchedSkill": { "type": "string", "maxLength": 120 },
+        "ageConfirmedOver12": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "name", "tagline", "description", "category", "country", "interiorTheme", "hasOfflineStore", "status", "ageConfirmedOver12", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Visitor review for a storefront.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["approved", "hold", "removed"] },
+        "aiRiskReason": { "type": "string", "maxLength": 400 },
+        "aiMatchedSkill": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "authorId", "authorName", "rating", "comment", "status", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User-submitted report for a store listing or review.",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["store", "review"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "details": { "type": "string", "maxLength": 600 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "targetName", "reason", "reporterId", "status", "createdAt"]
+    },
+    "AiSkill": {
+      "title": "AiSkill",
+      "description": "Adaptive moderation skill node in the ClientBucket skill tree led by the Hero Router Skill.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "isHero": { "type": "boolean" },
+        "description": { "type": "string", "minLength": 4, "maxLength": 600 },
+        "playbookRule": { "type": "string", "minLength": 4, "maxLength": 800 },
+        "defaultAction": { "type": "string", "enum": ["approve", "hold", "remove", "ask_admin"] },
+        "keywords": { "type": "array" },
+        "examplesCount": { "type": "number" },
+        "source": { "type": "string", "enum": ["core", "learned"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "isHero", "description", "playbookRule", "defaultAction", "examplesCount", "source", "createdAt", "updatedAt"]
+    },
+    "AiDecision": {
+      "title": "AiDecision",
+      "description": "Moderation history record or pending question awaiting admin guidance to train a new skill.",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["store", "review", "question"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "contentSnippet": { "type": "string", "maxLength": 800 },
+        "routedSkillName": { "type": "string", "maxLength": 120 },
+        "aiRecommendation": { "type": "string", "maxLength": 300 },
+        "adminQuestion": { "type": "string", "maxLength": 500 },
+        "adminDecision": { "type": "string", "enum": ["pending", "approve", "hold", "remove", "ban"] },
+        "adminNote": { "type": "string", "maxLength": 600 },
+        "learnedSkillName": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "targetName", "category", "adminDecision", "ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Administrator UID allowlist documents."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles and surface/language preferences."
+    },
+    "/userFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/UserFile" },
+      "description": "Per-user uploaded file metadata and saved shop street filters."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Seller storefronts displayed on the shop street and in detail views."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer reviews linked to stores."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Community reports against listings or reviews."
+    },
+    "/aiSkills/{skillId}": {
+      "schema": { "$ref": "#/entities/AiSkill" },
+      "description": "Hero router skill and category-specific moderation skills."
+    },
+    "/aiDecisions/{decisionId}": {
+      "schema": { "$ref": "#/entities/AiDecision" },
+      "description": "Past admin decisions and pending questions for adaptive AI learning."
+    }
+  }
+}
