@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../supabaceClient.js';
+import { getPostLoginRoute } from '../lib/authRedirect';
 
 interface SignInProps {
-  onAuthSuccess?: () => void;
+  onAuthSuccess?: () => void | Promise<void>;
   onNavigateSignUp?: () => void;
   onContinueAsGuest?: () => void;
 }
@@ -47,9 +48,9 @@ export default function SignIn({
       }
 
       if (onAuthSuccess) {
-        onAuthSuccess();
+        await onAuthSuccess();
       } else {
-        window.location.href = '/';
+        window.location.href = await getPostLoginRoute('/');
       }
     } catch {
       setError('Unable to sign in right now. Please try again.');

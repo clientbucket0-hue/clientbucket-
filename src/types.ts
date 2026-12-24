@@ -37,6 +37,7 @@ export interface StoreItem {
   currency: string;
   description: string;
   categoryClip: string;
+  imageUrl?: string;
 }
 
 export interface Store {
@@ -79,6 +80,7 @@ export interface Review {
   authorName: string;
   rating: number;
   comment: string;
+  imageUrl?: string;
   status: ReviewStatus;
   aiRiskReason?: string;
   aiMatchedSkill?: string;

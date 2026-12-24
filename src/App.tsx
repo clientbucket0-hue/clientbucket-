@@ -6,41 +6,6 @@ import {
   Store as StoreIcon,
   Wrench,
 } from 'lucide-react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import {
-  deleteObject,
-  getDownloadURL,
-  ref as storageRef,
-  uploadBytes,
-} from 'firebase/storage';
-import {
-  ADMIN_EMAIL,
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  storage,
-  testConnection,
-} from './lib/firebase';
 import { TRANSLATIONS } from './lib/i18n';
 import { DEFAULT_AI_SKILLS } from './data/showcase';
 import type {
@@ -55,8 +20,9 @@ import type {
   UserFile,
 } from './types';
 import { COUNTRIES, STORE_CATEGORIES } from './types';
-import { PixelEntrance } from './components/PixelEntrance';
+import { NeonOpening } from './components/NeonOpening';
 import Grainient from './components/Grainient';
+import ParticleRays from './components/ParticleRays';
 import GlassSurface, { GlassSurfaceDefs } from './components/GlassSurface';
 import { CategoryRadioStrip } from './components/CategoryRadioStrip';
 import { GlowingSearchBar } from './components/GlowingSearchBar';
@@ -69,7 +35,10 @@ import { AiStudioModal } from './components/AiStudioModal';
 import SignIn from './pages/SignIn';
 import SignUp from './pages/SignUp';
 import Dashboard from './pages/Dashboard';
+import AdminPage from './pages/AdminPage';
 import ProtectedRoute from './components/ProtectedRoute';
+import AdminRouteGuard from './components/AdminRouteGuard';
+import { getPostLoginRoute, getUserRole } from './lib/authRedirect';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { supabase } from './supabaceClient.js';
 import {
@@ -78,6 +47,10 @@ import {
   createReviewRecord,
   deleteStoreRecord,
   deleteUserFileRecord,
+  fetchAdminDecisions,
+  fetchAdminHeldReviews,
+  fetchAdminHeldStores,
+  fetchAdminReports,
   fetchAiSkills,
   fetchApprovedStores,
   fetchMyStores,
@@ -86,13 +59,18 @@ import {
   fetchUserDecisions,
   fetchUserFiles,
   fetchUserReports,
+  insertAiSkillRecord,
+  moderateReviewRecord,
+  moderateStoreRecord,
+  resolveReportRecord,
   saveFilterRecord,
   saveStoreRecord,
+  updateAiDecisionRecord,
   uploadUserFileRecord,
   upsertProfile,
 } from './lib/supabaseDb';
 
-type AuthRoute = 'login' | 'signup' | 'dashboard' | null;
+type AuthRoute = 'login' | 'signup' | 'dashboard' | 'admin' | null;
 
 const PRIVATE_PATHS = new Set(['/dashboard', '/account', '/private', '/files', '/manage']);
 const PRIVATE_HASHES = new Set(['#dashboard', '#account', '#private', '#files', '#manage']);
@@ -106,15 +84,13 @@ function getAuthRouteFromUrl(): AuthRoute {
   if (hash === '#signup' || path === '/signup') {
     return 'signup';
   }
+  if (hash === '#admin' || path === '/admin') {
+    return 'admin';
+  }
   if (PRIVATE_HASHES.has(hash) || PRIVATE_PATHS.has(path)) {
     return 'dashboard';
   }
   return null;
-}
-
-function makeId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 10);
-  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
 export default function App() {
@@ -137,15 +113,14 @@ export default function App() {
     return localStorage.getItem('cb_over12') === 'true';
   });
 
-  // Auth & readiness
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  // Auth & readiness (Supabase Auth + PostgreSQL RLS only)
   const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null);
   const [supabaseEmail, setSupabaseEmail] = useState<string | null>(null);
+  const [supabaseIsAdmin, setSupabaseIsAdmin] = useState(false);
   const [isGuest, setIsGuest] = useState<boolean>(() => {
     return localStorage.getItem('cb_guest_mode') === 'true';
   });
-  const isAdmin = Boolean(user && user.email === ADMIN_EMAIL && user.emailVerified);
+  const isAdmin = supabaseIsAdmin;
 
   // Data
   const [liveStores, setLiveStores] = useState<Store[]>([]);
@@ -238,59 +213,21 @@ export default function App() {
     };
   }, []);
 
-  // Boot connection test & Auth listener
-  useEffect(() => {
-    testConnection();
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      setUser(u);
-      setAuthReady(true);
-      if (u) {
-        try {
-          const userRef = doc(db, 'users', u.uid);
-          const snap = await getDoc(userRef);
-          if (snap.exists()) {
-            const data = snap.data();
-            if (data.preferredLanguage === 'ml' || data.preferredLanguage === 'hi' || data.preferredLanguage === 'en') {
-              setLanguage(data.preferredLanguage);
-            }
-            if (data.preferredSurface === 'sand' || data.preferredSurface === 'paper' || data.preferredSurface === 'lilac' || data.preferredSurface === 'mix') {
-              setSurface(data.preferredSurface);
-            }
-            if (typeof data.ageConfirmedOver12 === 'boolean') {
-              setAgeConfirmedOver12(data.ageConfirmedOver12);
-            }
-          } else if (u.emailVerified) {
-            await setDoc(userRef, {
-              uid: u.uid,
-              displayName: (u.displayName || 'ClientBucket Member').slice(0, 100),
-              email: (u.email || '').slice(0, 160),
-              preferredLanguage: language,
-              preferredSurface: surface,
-              ageConfirmedOver12,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          console.warn('User profile sync skipped:', err);
-        }
-      }
-    });
-    return unsub;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // Track Supabase email/password session and hydrate profile preferences
   useEffect(() => {
     const applySupabaseSession = async (sessionUser: SupabaseUser | null) => {
       setSupabaseUser(sessionUser);
       const email = sessionUser?.email ?? null;
       setSupabaseEmail(email);
-      if (!sessionUser) return;
+      if (!sessionUser) {
+        setSupabaseIsAdmin(false);
+        return;
+      }
       setIsGuest(false);
       try {
         const profile = await fetchProfile(sessionUser.id);
         if (profile) {
+          setSupabaseIsAdmin(profile.role === 'admin');
           if (profile.preferred_language === 'ml' || profile.preferred_language === 'hi' || profile.preferred_language === 'en') {
             setLanguage(profile.preferred_language);
           }
@@ -301,6 +238,7 @@ export default function App() {
             setAgeConfirmedOver12(profile.age_confirmed_over_12);
           }
         } else {
+          setSupabaseIsAdmin(false);
           await upsertProfile(sessionUser.id, {
             email: sessionUser.email ?? '',
             displayName: (sessionUser.email?.split('@')[0] || 'ClientBucket Member').slice(0, 100),
@@ -310,6 +248,7 @@ export default function App() {
           });
         }
       } catch (err) {
+        setSupabaseIsAdmin(false);
         console.warn('Supabase profile sync skipped (run supabase/schema.sql in SQL Editor):', err);
       }
     };
@@ -326,49 +265,20 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load approved public stores & public AI skills from Supabase (fallback to Firestore/defaults)
+  // Load approved public stores & public AI skills from Supabase
   const loadPublicData = useCallback(async () => {
     try {
       const supaStores = await fetchApprovedStores();
       setLiveStores(supaStores);
-    } catch {
-      try {
-        const qStores = query(
-          collection(db, 'stores'),
-          where('status', '==', 'approved'),
-          limit(40)
-        );
-        const snap = await getDocs(qStores);
-        const fetched: Store[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<Store, 'id'>),
-        }));
-        setLiveStores(fetched);
-      } catch (err) {
-        console.warn('Public stores load skipped:', err);
-      }
+    } catch (err) {
+      console.warn('Public stores load skipped:', err);
+      setLiveStores([]);
     }
 
     try {
       const supaSkills = await fetchAiSkills();
       if (supaSkills.length > 0) {
         setAiSkills(supaSkills);
-        return;
-      }
-    } catch {
-      /* fall through to Firestore / default skills */
-    }
-
-    try {
-      const qSkills = query(collection(db, 'aiSkills'), limit(40));
-      const snap = await getDocs(qSkills);
-      if (!snap.empty) {
-        setAiSkills(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<AiSkill, 'id'>),
-          }))
-        );
       } else {
         setAiSkills(DEFAULT_AI_SKILLS);
       }
@@ -382,27 +292,9 @@ export default function App() {
     loadPublicData().catch(() => {});
   }, [loadPublicData]);
 
-  // Load signed-in user's private stores, files, and reports/decisions
+  // Load signed-in user's private stores, files, and reports/decisions (+ admin queue when role === 'admin')
   const loadPrivateData = useCallback(async () => {
-    if (supabaseUser) {
-      try {
-        const [supaMyStores, supaFiles, supaReports, supaDecisions] = await Promise.all([
-          fetchMyStores(supabaseUser.id),
-          fetchUserFiles(supabaseUser.id),
-          fetchUserReports(supabaseUser.id),
-          fetchUserDecisions(supabaseUser.id),
-        ]);
-        setMyStores(supaMyStores);
-        setUserFiles(supaFiles);
-        setReports(supaReports);
-        setAiDecisions(supaDecisions);
-      } catch (err) {
-        console.warn('Supabase private data load skipped (run supabase/schema.sql):', err);
-      }
-      return;
-    }
-
-    if (!authReady || !user) {
+    if (!supabaseUser) {
       setMyStores([]);
       setUserFiles([]);
       setHeldStores([]);
@@ -413,46 +305,40 @@ export default function App() {
     }
 
     try {
-      const qMyStores = query(
-        collection(db, 'stores'),
-        where('ownerId', '==', user.uid),
-        limit(30)
-      );
-      const snap = await getDocs(qMyStores);
-      setMyStores(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Store, 'id'>) })));
+      const [supaMyStores, supaFiles, supaReports, supaDecisions] = await Promise.all([
+        fetchMyStores(supabaseUser.id),
+        fetchUserFiles(supabaseUser.id),
+        fetchUserReports(supabaseUser.id),
+        fetchUserDecisions(supabaseUser.id),
+      ]);
+      setMyStores(supaMyStores);
+      setUserFiles(supaFiles);
+      setReports(supaReports);
+      setAiDecisions(supaDecisions);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'stores');
-    }
-
-    try {
-      const qFiles = query(
-        collection(db, 'userFiles'),
-        where('ownerId', '==', user.uid),
-        limit(50)
-      );
-      const snap = await getDocs(qFiles);
-      setUserFiles(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserFile, 'id'>) })));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'userFiles');
+      console.warn('Supabase private data load skipped (run supabase/schema.sql):', err);
     }
 
     if (isAdmin) {
       try {
-        const [hStores, hReviews, rSnap, dSnap] = await Promise.all([
-          getDocs(query(collection(db, 'stores'), where('status', '==', 'hold'), limit(40))),
-          getDocs(query(collection(db, 'reviews'), where('status', '==', 'hold'), limit(40))),
-          getDocs(query(collection(db, 'reports'), limit(40))),
-          getDocs(query(collection(db, 'aiDecisions'), limit(50))),
+        const [hStores, hReviews, allReports, allDecisions] = await Promise.all([
+          fetchAdminHeldStores(),
+          fetchAdminHeldReviews(),
+          fetchAdminReports(),
+          fetchAdminDecisions(),
         ]);
-        setHeldStores(hStores.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Store, 'id'>) })));
-        setHeldReviews(hReviews.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Review, 'id'>) })));
-        setReports(rSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Report, 'id'>) })));
-        setAiDecisions(dSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AiDecision, 'id'>) })));
+        setHeldStores(hStores);
+        setHeldReviews(hReviews);
+        setReports(allReports);
+        setAiDecisions(allDecisions);
       } catch (err) {
         console.warn('Admin queue load error:', err);
       }
+    } else {
+      setHeldStores([]);
+      setHeldReviews([]);
     }
-  }, [authReady, user, supabaseUser, isAdmin]);
+  }, [supabaseUser, isAdmin]);
 
   useEffect(() => {
     loadPrivateData().catch(() => {});
@@ -475,7 +361,7 @@ export default function App() {
     [activeStoreId, allStreetStores]
   );
 
-  // Load reviews when viewing a store (Supabase first, fallback to Firestore)
+  // Load reviews when viewing a store (Supabase only)
   useEffect(() => {
     if (!activeStoreId) {
       setStoreReviews([]);
@@ -485,20 +371,6 @@ export default function App() {
       try {
         const supaReviews = await fetchStoreReviews(activeStoreId);
         setStoreReviews(supaReviews);
-        return;
-      } catch {
-        /* fall through to Firestore */
-      }
-      try {
-        const qRev = query(
-          collection(db, 'reviews'),
-          where('storeId', '==', activeStoreId),
-          where('status', '==', 'approved'),
-          limit(40)
-        );
-        const snap = await getDocs(qRev);
-        const approved = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Review, 'id'>) }));
-        setStoreReviews(approved);
       } catch {
         setStoreReviews([]);
       }
@@ -526,56 +398,40 @@ export default function App() {
     });
   }, [allStreetStores, categoryFilter, countryFilter, searchQuery]);
 
-  // Auth actions
-  const handleSignIn = async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-      notify('Signed in with Google.');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to sign in.');
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOut(auth);
-    notify('Signed out.');
-  };
-
   const persistUserPref = async (patch: {
     preferredLanguage?: Language;
     preferredSurface?: SurfaceMode;
     ageConfirmedOver12?: boolean;
   }) => {
-    if (supabaseUser) {
-      try {
-        await upsertProfile(supabaseUser.id, patch);
-      } catch {
-        /* ignore if profile table not yet created */
-      }
-      return;
-    }
-    if (!user || !user.emailVerified) return;
+    if (!supabaseUser) return;
     try {
-      await updateDoc(doc(db, 'users', user.uid), {
-        ...patch,
-        updatedAt: serverTimestamp(),
-      });
+      await upsertProfile(supabaseUser.id, patch);
     } catch {
-      /* ignore if profile doc missing */
+      /* ignore if profile table not yet created */
     }
   };
 
-  const navigateToAuth = useCallback((route: 'login' | 'signup' | 'dashboard', replace = false) => {
-    const nextPath = route === 'login' ? '/login' : route === 'signup' ? '/signup' : '/dashboard';
-    if (replace) {
-      window.history.replaceState(null, '', nextPath);
-    } else if (window.location.pathname !== nextPath || window.location.hash) {
-      window.history.pushState(null, '', nextPath);
-    }
-    setActiveStoreId(null);
-    setAuthRoute(route);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const navigateToAuth = useCallback(
+    (route: 'login' | 'signup' | 'dashboard' | 'admin', replace = false) => {
+      const nextPath =
+        route === 'login'
+          ? '/login'
+          : route === 'signup'
+            ? '/signup'
+            : route === 'admin'
+              ? '/admin'
+              : '/dashboard';
+      if (replace) {
+        window.history.replaceState(null, '', nextPath);
+      } else if (window.location.pathname !== nextPath || window.location.hash) {
+        window.history.pushState(null, '', nextPath);
+      }
+      setActiveStoreId(null);
+      setAuthRoute(route);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
 
   const openStore = (store: Store) => {
     if (window.location.pathname !== '/') {
@@ -594,6 +450,28 @@ export default function App() {
     setActiveStoreId(null);
     setAuthRoute(null);
   }, []);
+
+  const replaceToStreet = useCallback(() => {
+    if (window.location.pathname !== '/' || window.location.hash) {
+      window.history.replaceState(null, '', '/');
+    }
+    setActiveStoreId(null);
+    setAuthRoute(null);
+  }, []);
+
+  const handlePostLogin = useCallback(async () => {
+    setIsGuest(false);
+    const target = await getPostLoginRoute('/');
+    if (target === '/admin') {
+      const { data } = await supabase.auth.getUser();
+      const role = data.user ? await getUserRole(data.user.id) : null;
+      setSupabaseIsAdmin(role === 'admin');
+      navigateToAuth('admin', true);
+    } else {
+      setSupabaseIsAdmin(false);
+      backToStreet();
+    }
+  }, [backToStreet, navigateToAuth]);
 
   const handleContinueAsGuest = useCallback(() => {
     setIsGuest(true);
@@ -619,12 +497,12 @@ export default function App() {
     return res.json();
   };
 
-  // Save new or edited Store
+  // Save new or edited Store (Supabase only)
   const handleSaveStore = async (
     payload: Omit<Store, 'id' | 'ownerId' | 'ownerName' | 'createdAt' | 'updatedAt' | 'status'>,
     existingStoreId?: string
   ) => {
-    if (!supabaseUser && !user) throw new Error('Please sign in to save a store.');
+    if (!supabaseUser) throw new Error('Please sign in to save a store.');
 
     let aiResult: {
       verdict?: string;
@@ -652,7 +530,6 @@ export default function App() {
       aiResult.reason = `Held safely for manual review (${err instanceof Error ? err.message : 'AI unavailable'}).`;
     }
 
-    // Autonomous AI decides: approved (live immediately), hold (review queue), or remove (blocked)
     if (aiResult.verdict === 'remove') {
       throw new Error(
         `AI blocked this shop (${aiResult.routedSkillName || 'Safety Guard'}): ${aiResult.reason || 'Policy violation detected.'}`
@@ -662,9 +539,6 @@ export default function App() {
     const finalStatus: Store['status'] =
       aiResult.verdict === 'approved' ? 'approved' : 'hold';
 
-    const storeId = existingStoreId || makeId('store');
-    const storeRef = doc(db, 'stores', storeId);
-
     const riskSummary = [
       ...(aiResult.riskFlags || []),
       aiResult.reason || '',
@@ -673,115 +547,38 @@ export default function App() {
       .join(' · ')
       .slice(0, 500);
 
-    // Save to Supabase when signed in via Supabase
-    if (supabaseUser) {
-      const savedStore = await saveStoreRecord(
-        supabaseUser.id,
-        (supabaseUser.email?.split('@')[0] || 'Seller').slice(0, 100),
-        payload,
-        {
-          status: finalStatus,
-          aiRiskReason: riskSummary,
-          aiMatchedSkill: (aiResult.routedSkillName || 'Hero Router Skill').slice(0, 120),
-        },
-        existingStoreId
-      );
-
-      try {
-        await createAiDecisionRecord(supabaseUser.id, {
-          targetType: aiResult.verdict === 'ask_admin' ? 'question' : 'store',
-          targetId: savedStore.id,
-          targetName: payload.name,
-          category: payload.category,
-          contentSnippet: `${payload.tagline} — ${payload.description}`,
-          routedSkillName: aiResult.routedSkillName || 'Hero Router Skill',
-          aiRecommendation: finalStatus === 'approved' ? 'Autonomous approve' : 'Autonomous hold',
-          adminQuestion: aiResult.adminQuestion || undefined,
-          adminDecision: finalStatus === 'approved' ? 'approve' : 'hold',
-          adminNote: aiResult.reason || undefined,
-        });
-      } catch {
-        /* non-fatal */
-      }
-
-      await Promise.all([loadPublicData(), loadPrivateData()]);
-      return {
-        status: savedStore.status,
-        aiMatchedSkill: aiResult.routedSkillName,
+    const savedStore = await saveStoreRecord(
+      supabaseUser.id,
+      (supabaseUser.email?.split('@')[0] || 'Seller').slice(0, 100),
+      payload,
+      {
+        status: finalStatus,
         aiRiskReason: riskSummary,
-        adminQuestion: aiResult.adminQuestion,
-      };
-    }
-
-    if (!user) throw new Error('Please sign in to save a store.');
-
-    const docData: Record<string, unknown> = {
-      ownerId: user.uid,
-      ownerName: (user.displayName || 'Seller').slice(0, 100),
-      name: payload.name,
-      tagline: payload.tagline,
-      description: payload.description,
-      category: payload.category,
-      country: payload.country,
-      interiorTheme: payload.interiorTheme,
-      hasOfflineStore: payload.hasOfflineStore,
-      items: payload.items || [],
-      categoryClips: payload.categoryClips || [],
-      status: isAdmin ? finalStatus : 'hold',
-      aiRiskReason: riskSummary,
-      aiMatchedSkill: (aiResult.routedSkillName || 'Hero Router Skill').slice(0, 120),
-      ageConfirmedOver12: true,
-      updatedAt: serverTimestamp(),
-    };
-
-    if (payload.region) docData.region = payload.region;
-    if (payload.imageUrl) docData.imageUrl = payload.imageUrl;
-    if (payload.accentColor) docData.accentColor = payload.accentColor;
-    if (payload.contactEmail) docData.contactEmail = payload.contactEmail;
-    if (payload.contactPhone) docData.contactPhone = payload.contactPhone;
-    if (payload.websiteUrl) docData.websiteUrl = payload.websiteUrl;
-    if (payload.socialHandle) docData.socialHandle = payload.socialHandle;
-    if (payload.locationAddress) docData.locationAddress = payload.locationAddress;
-    if (payload.locationCity) docData.locationCity = payload.locationCity;
-    if (typeof payload.locationLat === 'number') docData.locationLat = payload.locationLat;
-    if (typeof payload.locationLng === 'number') docData.locationLng = payload.locationLng;
+        aiMatchedSkill: (aiResult.routedSkillName || 'Hero Router Skill').slice(0, 120),
+      },
+      existingStoreId
+    );
 
     try {
-      if (existingStoreId) {
-        await updateDoc(storeRef, docData);
-      } else {
-        await setDoc(storeRef, { ...docData, createdAt: serverTimestamp() });
-      }
-    } catch (err) {
-      handleFirestoreError(err, existingStoreId ? OperationType.UPDATE : OperationType.CREATE, `stores/${storeId}`);
-    }
-
-    // If AI needs to ask the admin what to do, log a pending question in aiDecisions
-    if (aiResult.verdict === 'ask_admin' && aiResult.adminQuestion) {
-      const qId = makeId('q');
-      try {
-        await setDoc(doc(db, 'aiDecisions', qId), {
-          targetType: 'question',
-          targetId: storeId,
-          targetName: payload.name.slice(0, 140),
-          category: payload.category,
-          contentSnippet: `${payload.tagline} — ${payload.description}`.slice(0, 800),
-          routedSkillName: (aiResult.routedSkillName || 'Hero Router Skill').slice(0, 120),
-          aiRecommendation: 'Ask admin for new rule',
-          adminQuestion: aiResult.adminQuestion.slice(0, 500),
-          adminDecision: 'pending',
-          ownerId: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } catch (err) {
-        console.warn('Could not log AI question:', err);
-      }
+      await createAiDecisionRecord(supabaseUser.id, {
+        targetType: aiResult.verdict === 'ask_admin' ? 'question' : 'store',
+        targetId: savedStore.id,
+        targetName: payload.name,
+        category: payload.category,
+        contentSnippet: `${payload.tagline} — ${payload.description}`,
+        routedSkillName: aiResult.routedSkillName || 'Hero Router Skill',
+        aiRecommendation: finalStatus === 'approved' ? 'Autonomous approve' : 'Autonomous hold',
+        adminQuestion: aiResult.adminQuestion || undefined,
+        adminDecision: aiResult.verdict === 'ask_admin' ? 'pending' : finalStatus === 'approved' ? 'approve' : 'hold',
+        adminNote: aiResult.reason || undefined,
+      });
+    } catch {
+      /* non-fatal */
     }
 
     await Promise.all([loadPublicData(), loadPrivateData()]);
     return {
-      status: finalStatus,
+      status: savedStore.status,
       aiMatchedSkill: aiResult.routedSkillName,
       aiRiskReason: riskSummary,
       adminQuestion: aiResult.adminQuestion,
@@ -789,33 +586,28 @@ export default function App() {
   };
 
   const handleDeleteStore = async (storeId: string) => {
-    if (supabaseUser) {
-      try {
-        await deleteStoreRecord(supabaseUser.id, storeId);
-        notify('Store removed.');
-        await Promise.all([loadPublicData(), loadPrivateData()]);
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Unable to delete store.');
-      }
+    if (!supabaseUser) {
+      notify('Please sign in to delete a store.');
       return;
     }
     try {
-      await deleteDoc(doc(db, 'stores', storeId));
+      await deleteStoreRecord(supabaseUser.id, storeId);
       notify('Store removed.');
       await Promise.all([loadPublicData(), loadPrivateData()]);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `stores/${storeId}`);
+      notify(err instanceof Error ? err.message : 'Unable to delete store.');
     }
   };
 
-  // Submit review through AI moderation
+  // Submit review through AI moderation (Supabase only)
   const handleSubmitReview = async (
     store: Store,
     rating: number,
-    comment: string
+    comment: string,
+    imageUrl?: string
   ): Promise<{ status: Review['status']; reason?: string }> => {
     const activeSupaUser = supabaseUser || (await supabase.auth.getSession()).data.session?.user || null;
-    if (!activeSupaUser && !user) {
+    if (!activeSupaUser) {
       throw new Error('Please sign in to post a review.');
     }
 
@@ -851,91 +643,47 @@ export default function App() {
     const riskText = [...(aiResult.riskFlags || []), aiResult.reason || ''].filter(Boolean).join(' · ').slice(0, 400);
     const skillName = (aiResult.routedSkillName || 'Community Review Guard').slice(0, 120);
 
-    if (activeSupaUser) {
-      const created = await createReviewRecord(
-        activeSupaUser.id,
-        (activeSupaUser.email?.split('@')[0] || 'Visitor').slice(0, 100),
-        {
-          storeId: store.id,
-          rating,
-          comment,
-          status: reviewDecisionStatus,
-          aiRiskReason: riskText,
-          aiMatchedSkill: skillName,
-        }
-      );
-
-      try {
-        await createAiDecisionRecord(activeSupaUser.id, {
-          targetType: 'review',
-          targetId: created.id,
-          targetName: `Review on ${store.name}`,
-          category: 'Reviews',
-          contentSnippet: comment,
-          routedSkillName: skillName,
-          aiRecommendation: reviewDecisionStatus === 'approved' ? 'Autonomous approve' : 'Autonomous hold',
-          adminDecision: reviewDecisionStatus === 'approved' ? 'approve' : 'hold',
-          adminNote: aiResult.reason || undefined,
-        });
-      } catch {
-        /* non-fatal */
-      }
-
-      if (reviewDecisionStatus === 'approved') {
-        setStoreReviews((prev) => [created, ...prev]);
-        notify('Review published.');
-      } else {
-        notify('Review placed in hold queue.');
-      }
-      await loadPrivateData();
-      return { status: reviewDecisionStatus, reason: aiResult.reason };
-    }
-
-    if (!user) throw new Error('Please sign in to post a review.');
-
-    const reviewId = makeId('rev');
-    // Firestore security rules require non-admin reviews to enter 'hold'
-    const finalStatus: Review['status'] = isAdmin ? reviewDecisionStatus : 'hold';
-
-    try {
-      await setDoc(doc(db, 'reviews', reviewId), {
+    const created = await createReviewRecord(
+      activeSupaUser.id,
+      (activeSupaUser.email?.split('@')[0] || 'Visitor').slice(0, 100),
+      {
         storeId: store.id,
-        authorId: user.uid,
-        authorName: (user.displayName || 'Visitor').slice(0, 100),
         rating,
-        comment: comment.slice(0, 800),
-        status: finalStatus,
+        comment,
+        imageUrl,
+        status: reviewDecisionStatus,
         aiRiskReason: riskText,
         aiMatchedSkill: skillName,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      }
+    );
+
+    try {
+      await createAiDecisionRecord(activeSupaUser.id, {
+        targetType: 'review',
+        targetId: created.id,
+        targetName: `Review on ${store.name}`,
+        category: 'Reviews',
+        contentSnippet: comment,
+        routedSkillName: skillName,
+        aiRecommendation: reviewDecisionStatus === 'approved' ? 'Autonomous approve' : 'Autonomous hold',
+        adminDecision: reviewDecisionStatus === 'approved' ? 'approve' : 'hold',
+        adminNote: aiResult.reason || undefined,
       });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `reviews/${reviewId}`);
+    } catch {
+      /* non-fatal */
     }
 
-    if (finalStatus === 'approved') {
-      setStoreReviews((prev) => [
-        {
-          id: reviewId,
-          storeId: store.id,
-          authorId: user.uid,
-          authorName: user.displayName || 'Visitor',
-          rating,
-          comment,
-          status: 'approved',
-        },
-        ...prev,
-      ]);
+    if (reviewDecisionStatus === 'approved') {
+      setStoreReviews((prev) => [created, ...prev]);
       notify('Review published.');
     } else {
-      notify('Review submitted for moderation.');
+      notify('Review placed in hold queue.');
     }
     await loadPrivateData();
-    return { status: finalStatus, reason: aiResult.reason };
+    return { status: reviewDecisionStatus, reason: aiResult.reason };
   };
 
-  // Report listing
+  // Report listing (Supabase only)
   const handleSubmitReport = async (
     targetType: 'store' | 'review',
     targetId: string,
@@ -944,35 +692,17 @@ export default function App() {
     details: string
   ) => {
     const activeSupaUser = supabaseUser || (await supabase.auth.getSession()).data.session?.user || null;
-    if (activeSupaUser) {
-      await createReportRecord(activeSupaUser.id, { targetType, targetId, targetName, reason, details });
-      notify('Report submitted for moderation review.');
-      await loadPrivateData();
-      return;
+    if (!activeSupaUser) {
+      throw new Error('Please sign in to report a listing.');
     }
-    if (!user) throw new Error('Please sign in to report a listing.');
-    const reportId = makeId('rep');
-    try {
-      await setDoc(doc(db, 'reports', reportId), {
-        targetType,
-        targetId: targetId.slice(0, 128),
-        targetName: targetName.slice(0, 140),
-        reason: reason.slice(0, 100),
-        details: details.slice(0, 600),
-        reporterId: user.uid,
-        status: 'open',
-        createdAt: serverTimestamp(),
-      });
-      notify('Report submitted for moderation review.');
-      await loadPrivateData();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `reports/${reportId}`);
-    }
+    await createReportRecord(activeSupaUser.id, { targetType, targetId, targetName, reason, details });
+    notify('Report submitted for moderation review.');
+    await loadPrivateData();
   };
 
-  // Save current shop street filter into user_files
+  // Save current shop street filter into user_files (Supabase only)
   const handleSaveFilter = async () => {
-    if (!supabaseUser && !user) {
+    if (!supabaseUser) {
       navigateToAuth('login');
       return;
     }
@@ -988,122 +718,47 @@ export default function App() {
     ].filter(Boolean);
     const fileName = `Filter: ${nameParts.join(' · ')}`.slice(0, 150);
 
-    if (supabaseUser) {
-      try {
-        await saveFilterRecord(supabaseUser.id, fileName, filterPayload);
-        notify('Saved filter to My Files & Filters.');
-        await loadPrivateData();
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Unable to save filter.');
-      }
-      return;
-    }
-
-    if (!user) return;
-    const fileId = makeId('flt');
     try {
-      await setDoc(doc(db, 'userFiles', fileId), {
-        ownerId: user.uid,
-        fileName,
-        mimeType: 'application/json',
-        sizeBytes: filterPayload.length,
-        fileKind: 'filter',
-        contentPreview: filterPayload,
-        createdAt: serverTimestamp(),
-      });
+      await saveFilterRecord(supabaseUser.id, fileName, filterPayload);
       notify('Saved filter to My Files & Filters.');
       await loadPrivateData();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `userFiles/${fileId}`);
+      notify(err instanceof Error ? err.message : 'Unable to save filter.');
     }
   };
 
-  // Upload user file to private Supabase Storage ('app-files') + user_files table
+  // Upload user file to Supabase Storage ('vendora-media') + user_files table
   const handleUploadFile = async (file: File) => {
     const activeSupaUser = supabaseUser || (await supabase.auth.getSession()).data.session?.user || null;
-    if (activeSupaUser) {
-      const created = await uploadUserFileRecord(activeSupaUser.id, file, 'user-files');
-      setUserFiles((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
-      return;
+    if (!activeSupaUser) {
+      throw new Error('Please sign in to upload files.');
     }
-    if (!user) throw new Error('Please sign in to upload files.');
-    if (file.size > 10 * 1024 * 1024) {
-      throw new Error('Maximum file size is 10 MB.');
-    }
-    const fileId = makeId('file');
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
-    const path = `users/${user.uid}/${fileId}_${safeName}`;
-    let storageUrl = '';
-    let storagePath = '';
-
-    try {
-      const sRef = storageRef(storage, path);
-      await uploadBytes(sRef, file);
-      storageUrl = await getDownloadURL(sRef);
-      storagePath = path;
-    } catch {
-      if (file.size > 4000) {
-        throw new Error('Firebase Storage needs rules enabled in the console for large binary uploads. Small text/JSON files under 4KB can still be saved.');
-      }
-    }
-
-    let contentPreview = '';
-    if (!storageUrl && file.size <= 3500) {
-      contentPreview = await file.text().catch(() => '');
-    }
-
-    try {
-      await setDoc(doc(db, 'userFiles', fileId), {
-        ownerId: user.uid,
-        fileName: file.name.slice(0, 160),
-        mimeType: (file.type || 'application/octet-stream').slice(0, 100),
-        sizeBytes: file.size,
-        fileKind: file.type.startsWith('image/') ? 'image' : 'document',
-        ...(storageUrl ? { storageUrl, storagePath } : {}),
-        ...(contentPreview ? { contentPreview: contentPreview.slice(0, 4000) } : {}),
-        createdAt: serverTimestamp(),
-      });
-      await loadPrivateData();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `userFiles/${fileId}`);
-    }
+    const created = await uploadUserFileRecord(activeSupaUser.id, file, 'user-files');
+    setUserFiles((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
   };
 
   const handleDeleteFile = async (record: UserFile) => {
     const activeSupaUser = supabaseUser || (await supabase.auth.getSession()).data.session?.user || null;
-    if (activeSupaUser) {
-      try {
-        await deleteUserFileRecord(activeSupaUser.id, record);
-        setUserFiles((prev) => prev.filter((f) => f.id !== record.id));
-        notify('Deleted file.');
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Unable to delete file.');
-      }
+    if (!activeSupaUser) {
+      notify('Please sign in to delete files.');
       return;
     }
-    if (record.storagePath) {
-      try {
-        await deleteObject(storageRef(storage, record.storagePath));
-      } catch {
-        /* ignore if already removed from storage */
-      }
-    }
     try {
-      await deleteDoc(doc(db, 'userFiles', record.id));
+      await deleteUserFileRecord(activeSupaUser.id, record);
       setUserFiles((prev) => prev.filter((f) => f.id !== record.id));
       notify('Deleted file.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `userFiles/${record.id}`);
+      notify(err instanceof Error ? err.message : 'Unable to delete file.');
     }
   };
 
-  // Admin moderation handlers (log into aiDecisions so AI learns!)
+  // Admin moderation handlers (Supabase RLS-enforced)
   const handleModerateStore = async (
     store: Store,
     action: 'approve' | 'hold' | 'remove' | 'ban',
     note: string
   ) => {
-    if (!user || !isAdmin) return;
+    if (!supabaseUser || !isAdmin) return;
     const statusMap = {
       approve: 'approved',
       hold: 'hold',
@@ -1112,27 +767,21 @@ export default function App() {
     } as const;
 
     try {
-      await updateDoc(doc(db, 'stores', store.id), {
-        status: statusMap[action],
-        updatedAt: serverTimestamp(),
-      });
-      await setDoc(doc(db, 'aiDecisions', makeId('dec')), {
+      await moderateStoreRecord(store.id, statusMap[action]);
+      await createAiDecisionRecord(supabaseUser.id, {
         targetType: 'store',
         targetId: store.id,
-        targetName: store.name.slice(0, 140),
+        targetName: store.name,
         category: store.category,
-        contentSnippet: `${store.tagline} — ${store.description}`.slice(0, 800),
-        routedSkillName: (store.aiMatchedSkill || 'Hero Router Skill').slice(0, 120),
+        contentSnippet: `${store.tagline} — ${store.description}`,
+        routedSkillName: store.aiMatchedSkill || 'Hero Router Skill',
         adminDecision: action,
-        adminNote: note.slice(0, 600),
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        adminNote: note,
       });
       notify(`Store "${store.name}" updated to ${statusMap[action]}.`);
       await Promise.all([loadPublicData(), loadPrivateData()]);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `stores/${store.id}`);
+      notify(err instanceof Error ? err.message : 'Unable to update store.');
     }
   };
 
@@ -1141,34 +790,28 @@ export default function App() {
     action: 'approve' | 'hold' | 'remove',
     note: string
   ) => {
-    if (!user || !isAdmin) return;
+    if (!supabaseUser || !isAdmin) return;
     const statusMap = {
       approve: 'approved',
       hold: 'hold',
       remove: 'removed',
     } as const;
     try {
-      await updateDoc(doc(db, 'reviews', review.id), {
-        status: statusMap[action],
-        updatedAt: serverTimestamp(),
-      });
-      await setDoc(doc(db, 'aiDecisions', makeId('dec')), {
+      await moderateReviewRecord(review.id, statusMap[action]);
+      await createAiDecisionRecord(supabaseUser.id, {
         targetType: 'review',
         targetId: review.id,
-        targetName: `Review by ${review.authorName}`.slice(0, 140),
+        targetName: `Review by ${review.authorName}`,
         category: 'Reviews',
-        contentSnippet: review.comment.slice(0, 800),
-        routedSkillName: (review.aiMatchedSkill || 'Community Review Guard').slice(0, 120),
+        contentSnippet: review.comment,
+        routedSkillName: review.aiMatchedSkill || 'Community Review Guard',
         adminDecision: action,
-        adminNote: note.slice(0, 600),
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        adminNote: note,
       });
       notify(`Review updated to ${statusMap[action]}.`);
       await loadPrivateData();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `reviews/${review.id}`);
+      notify(err instanceof Error ? err.message : 'Unable to update review.');
     }
   };
 
@@ -1177,7 +820,7 @@ export default function App() {
     answer: 'approve' | 'hold' | 'remove' | 'ban',
     note: string
   ) => {
-    if (!user || !isAdmin) return;
+    if (!supabaseUser || !isAdmin) return;
     const res = await fetch('/api/ai/learn-skill', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1194,31 +837,25 @@ export default function App() {
       throw new Error(errBody.error || 'Could not generate learned skill.');
     }
     const skill = await res.json();
-    const skillId = makeId('skill');
-    await setDoc(doc(db, 'aiSkills', skillId), {
-      name: String(skill.name).slice(0, 120),
-      category: String(skill.category).slice(0, 80),
-      isHero: false,
-      description: String(skill.description).slice(0, 600),
-      playbookRule: String(skill.playbookRule).slice(0, 800),
+    await insertAiSkillRecord(supabaseUser.id, {
+      name: String(skill.name),
+      category: String(skill.category),
+      description: String(skill.description),
+      playbookRule: String(skill.playbookRule),
       defaultAction: skill.defaultAction,
-      keywords: Array.isArray(skill.keywords) ? skill.keywords.slice(0, 15) : [],
+      keywords: Array.isArray(skill.keywords) ? skill.keywords : [],
       examplesCount: 1,
-      source: 'learned',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     });
-    await updateDoc(doc(db, 'aiDecisions', decision.id), {
+    await updateAiDecisionRecord(decision.id, {
       adminDecision: answer,
-      adminNote: note.slice(0, 600),
-      learnedSkillName: String(skill.name).slice(0, 120),
-      updatedAt: serverTimestamp(),
+      adminNote: note,
+      learnedSkillName: String(skill.name),
     });
     await Promise.all([loadPublicData(), loadPrivateData()]);
   };
 
   const handleBuildPlaybook = async () => {
-    if (!user || !isAdmin) return;
+    if (!supabaseUser || !isAdmin) return;
     const res = await fetch('/api/ai/build-playbook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1235,22 +872,16 @@ export default function App() {
     const data: PlaybookFlowchart = await res.json();
     setPlaybook(data);
 
-    // Save hero & newly recommended skills to Firestore
     for (const sk of (data.recommendedSkills || []).slice(0, 10)) {
-      const skillId = makeId('skill');
       try {
-        await setDoc(doc(db, 'aiSkills', skillId), {
-          name: sk.name.slice(0, 120),
-          category: sk.category.slice(0, 80),
-          isHero: false,
-          description: sk.description.slice(0, 600),
-          playbookRule: sk.playbookRule.slice(0, 800),
+        await insertAiSkillRecord(supabaseUser.id, {
+          name: sk.name,
+          category: sk.category,
+          description: sk.description,
+          playbookRule: sk.playbookRule,
           defaultAction: sk.defaultAction,
-          keywords: (sk.keywords || []).slice(0, 15),
+          keywords: sk.keywords || [],
           examplesCount: aiDecisions.length,
-          source: 'learned',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
       } catch (err) {
         console.warn('Skill save skipped:', err);
@@ -1262,10 +893,10 @@ export default function App() {
   const handleResolveReport = async (reportId: string, status: 'resolved' | 'dismissed') => {
     if (!isAdmin) return;
     try {
-      await updateDoc(doc(db, 'reports', reportId), { status });
+      await resolveReportRecord(reportId, status);
       setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status } : r)));
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `reports/${reportId}`);
+      notify(err instanceof Error ? err.message : 'Unable to resolve report.');
     }
   };
 
@@ -1328,18 +959,38 @@ export default function App() {
       <GlassSurfaceDefs />
       {/* Full-bleed fixed website background */}
       <div className="cb-wallpaper-layer" aria-hidden="true" />
-      <Grainient
-        colors={grainientTheme.colors}
-        angle={55}
-        flow={0.8}
-        silk={0.35}
-        grainAmount={0.08}
-        lightMode={grainientTheme.lightMode}
-        className="fixed inset-0 z-0"
-      />
+      {authRoute === 'admin' ? (
+        !(aiStudioOpen && isAdmin) && (
+          <ParticleRays
+            color="#3d9fff"
+            particleColor="#ffffff"
+            angle={0}
+            spread={1.5}
+            particleCount={23000}
+            sparkle={1.15}
+            rippleStrength={1}
+            intro={true}
+            intensity={0.95}
+            length={1.25}
+            originX={0.45}
+            rippleSpeed={1.65}
+            className="fixed inset-0 z-0"
+          />
+        )
+      ) : (
+        <Grainient
+          colors={grainientTheme.colors}
+          angle={55}
+          flow={0.8}
+          silk={0.35}
+          grainAmount={0.08}
+          lightMode={grainientTheme.lightMode}
+          className="fixed inset-0 z-0"
+        />
+      )}
 
-      {/* 2-second center-outward pixel grid entrance reveal */}
-      {!entranceDone && <PixelEntrance onDone={() => setEntranceDone(true)} />}
+      {/* NeonLogo opening animation reveal */}
+      {!entranceDone && <NeonOpening onDone={() => setEntranceDone(true)} />}
 
       {/* Top Border Bar: [Settings (left)] — [ClientBucket (center)] — [Plus Button (right)] */}
       <header className="sticky top-0 z-40 h-16 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-[var(--cb-chrome-border)] bg-[var(--cb-chrome-bg)] backdrop-blur-xl">
@@ -1408,7 +1059,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setPlusMenuOpen(false);
-                    if (!supabaseUser && !user) {
+                    if (!supabaseUser) {
                       notify('Please sign in to manage or create a shop.');
                       navigateToAuth('login');
                       return;
@@ -1424,7 +1075,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setPlusMenuOpen(false);
-                    if (!supabaseUser && !user) {
+                    if (!supabaseUser) {
                       notify('Please sign in to create a shop.');
                       navigateToAuth('login');
                       return;
@@ -1446,22 +1097,34 @@ export default function App() {
       <main className="flex-1 relative z-10">
         {authRoute === 'login' ? (
           <SignIn
-            onAuthSuccess={() => {
-              setIsGuest(false);
-              backToStreet();
-            }}
+            onAuthSuccess={handlePostLogin}
             onNavigateSignUp={() => navigateToAuth('signup')}
             onContinueAsGuest={handleContinueAsGuest}
           />
         ) : authRoute === 'signup' ? (
           <SignUp
-            onAuthSuccess={() => {
-              setIsGuest(false);
-              backToStreet();
-            }}
+            onAuthSuccess={handlePostLogin}
             onNavigateLogin={() => navigateToAuth('login')}
             onContinueAsGuest={handleContinueAsGuest}
           />
+        ) : authRoute === 'admin' ? (
+          <AdminRouteGuard onDenied={replaceToStreet}>
+            <AdminPage
+              adminEmail={supabaseEmail}
+              heldStoresCount={heldStores.length}
+              heldReviewsCount={heldReviews.length}
+              openReportsCount={reports.filter((r) => r.status === 'open').length}
+              skillsCount={aiSkills.length}
+              onOpenAiStudio={() => setAiStudioOpen(true)}
+              onBackHome={backToStreet}
+              onSignedOut={() => {
+                setSupabaseEmail(null);
+                setSupabaseIsAdmin(false);
+                navigateToAuth('login', true);
+                notify('Signed out.');
+              }}
+            />
+          </AdminRouteGuard>
         ) : authRoute === 'dashboard' ? (
           <ProtectedRoute onRedirectToLogin={() => navigateToAuth('login', true)}>
             {(session) => (
@@ -1470,6 +1133,7 @@ export default function App() {
                 onBackHome={backToStreet}
                 onSignedOut={() => {
                   setSupabaseEmail(null);
+                  setSupabaseIsAdmin(false);
                   navigateToAuth('login', true);
                   notify('Signed out.');
                 }}
@@ -1481,8 +1145,7 @@ export default function App() {
             store={activeStore}
             reviews={storeReviews}
             t={t}
-            user={user}
-            isAuthenticated={Boolean(supabaseUser || user)}
+            isAuthenticated={Boolean(supabaseUser)}
             onBack={backToStreet}
             onSubmitReview={handleSubmitReview}
             onSubmitReport={handleSubmitReport}
@@ -1594,7 +1257,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          if (!supabaseUser && !user) {
+                          if (!supabaseUser) {
                             notify('Please sign in to create a shop.');
                             navigateToAuth('login');
                             return;
@@ -1677,7 +1340,6 @@ export default function App() {
       <SettingsDrawer
         open={settingsOpen}
         t={t}
-        user={user}
         supabaseEmail={supabaseEmail}
         isGuest={isGuest}
         isAdmin={isAdmin}
@@ -1702,20 +1364,20 @@ export default function App() {
           setAgeConfirmedOver12(val);
           persistUserPref({ ageConfirmedOver12: val });
         }}
-        onSignIn={handleSignIn}
-        onSignOut={handleSignOut}
         onOpenSignIn={() => navigateToAuth('login')}
         onOpenSignUp={() => navigateToAuth('signup')}
         onContinueAsGuest={handleContinueAsGuest}
         onOpenDashboard={() => navigateToAuth('dashboard')}
+        onOpenAdmin={() => navigateToAuth('admin')}
         onSignOutSupabase={async () => {
           await supabase.auth.signOut();
           setSupabaseUser(null);
           setSupabaseEmail(null);
+          setSupabaseIsAdmin(false);
           notify('Signed out.');
         }}
         onOpenFiles={() => {
-          if (!supabaseUser && !user) {
+          if (!supabaseUser) {
             navigateToAuth('login');
             return;
           }
@@ -1725,7 +1387,7 @@ export default function App() {
       />
 
       {/* Add / Manage Store Modal (Only logged-in users can create or manage a shop) */}
-      {editorMode && (supabaseUser || user) && (
+      {editorMode && supabaseUser && (
         <StoreEditorModal
           mode={editorMode}
           myStores={myStores}

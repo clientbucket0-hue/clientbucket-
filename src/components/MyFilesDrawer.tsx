@@ -75,7 +75,7 @@ export function MyFilesDrawer({
           <div>
             <h2 className="font-display text-2xl font-semibold">{t.myFiles}</h2>
             <p className="text-xs text-[var(--cb-ink-subtle)] mt-0.5">
-              Private to your account — only you can access or delete these files and filters.
+              Only you can manage or delete your saved files and filters.
             </p>
           </div>
           <button

@@ -14,18 +14,22 @@ import {
   Store as StoreIcon,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import type { Review, Store, StoreInteriorTheme } from '../types';
 import type { Translations } from '../lib/i18n';
+import { VendoraMediaUploader } from './VendoraMediaUploader';
 
 interface StoreDetailViewProps {
   store: Store;
   reviews: Review[];
   t: Translations;
-  user: User | null;
   isAuthenticated?: boolean;
   onBack: () => void;
-  onSubmitReview: (store: Store, rating: number, comment: string) => Promise<{ status: Review['status']; reason?: string } | void>;
+  onSubmitReview: (
+    store: Store,
+    rating: number,
+    comment: string,
+    imageUrl?: string
+  ) => Promise<{ status: Review['status']; reason?: string } | void>;
   onSubmitReport: (targetType: 'store' | 'review', targetId: string, targetName: string, reason: string, details: string) => Promise<void>;
   onRequireAuth: () => void;
 }
@@ -40,7 +44,6 @@ export function StoreDetailView({
   store,
   reviews,
   t,
-  user,
   isAuthenticated = false,
   onBack,
   onSubmitReview,
@@ -60,6 +63,7 @@ export function StoreDetailView({
   // Review state
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
+  const [reviewImageUrl, setReviewImageUrl] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewFeedback, setReviewFeedback] = useState('');
 
@@ -114,7 +118,7 @@ export function StoreDetailView({
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user && !isAuthenticated) {
+    if (!isAuthenticated) {
       setReviewFeedback('Please sign in to submit a review.');
       onRequireAuth();
       return;
@@ -126,8 +130,14 @@ export function StoreDetailView({
     setReviewBusy(true);
     setReviewFeedback('');
     try {
-      const result = await onSubmitReview(store, rating, comment.trim());
+      const result = await onSubmitReview(
+        store,
+        rating,
+        comment.trim(),
+        reviewImageUrl.trim() || undefined
+      );
       setComment('');
+      setReviewImageUrl('');
       if (result && result.status === 'approved') {
         setReviewFeedback('Review approved by AI and published!');
       } else {
@@ -142,7 +152,7 @@ export function StoreDetailView({
 
   const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user && !isAuthenticated) {
+    if (!isAuthenticated) {
       setReportDone('Please sign in to submit a report.');
       onRequireAuth();
       return;
@@ -370,22 +380,32 @@ export function StoreDetailView({
                   {store.items.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-2xl p-4 border border-[var(--cb-border)] bg-white/60 flex flex-col gap-1.5"
+                      className="rounded-2xl overflow-hidden border border-[var(--cb-border)] bg-white/60 flex flex-col"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <h3 className="font-semibold text-[15px] leading-snug">
-                          {item.name}
-                        </h3>
-                        <span className="font-mono text-sm font-medium tabular-nums shrink-0 text-[var(--cb-accent)]">
-                          {item.currency} {Number(item.price).toFixed(2)}
+                      {item.imageUrl && (/^https?:\/\//i.test(item.imageUrl) || item.imageUrl.startsWith('/')) && (
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-36 object-cover border-b border-[var(--cb-border)]"
+                        />
+                      )}
+                      <div className="p-4 flex flex-col flex-1 gap-1.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <h3 className="font-semibold text-[15px] leading-snug">
+                            {item.name}
+                          </h3>
+                          <span className="font-mono text-sm font-medium tabular-nums shrink-0 text-[var(--cb-accent)]">
+                            {item.currency} {Number(item.price).toFixed(2)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--cb-ink-muted)] leading-relaxed">
+                          {item.description}
+                        </p>
+                        <span className="text-[11px] text-[var(--cb-ink-subtle)] mt-auto pt-1">
+                          {item.categoryClip}
                         </span>
                       </div>
-                      <p className="text-xs text-[var(--cb-ink-muted)] leading-relaxed">
-                        {item.description}
-                      </p>
-                      <span className="text-[11px] text-[var(--cb-ink-subtle)] mt-auto pt-1">
-                        {item.categoryClip}
-                      </span>
                     </div>
                   ))}
                 </div>
@@ -433,6 +453,16 @@ export function StoreDetailView({
                   placeholder={t.writeReview}
                   className="w-full rounded-xl px-3.5 py-2.5 text-sm bg-white/80 border border-[var(--cb-border)] focus:outline-none focus:ring-2 focus:ring-[var(--cb-accent)]"
                 />
+                {isAuthenticated && (
+                  <VendoraMediaUploader
+                    folder="reviews"
+                    label="Add a photo (optional)"
+                    initialPreviewUrl={reviewImageUrl}
+                    disabled={reviewBusy}
+                    onUploaded={(media) => setReviewImageUrl(media.publicUrl)}
+                    onClear={() => setReviewImageUrl('')}
+                  />
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-[var(--cb-ink-subtle)]">
                     {t.guidelinesBody}
@@ -468,7 +498,7 @@ export function StoreDetailView({
                   reviews.map((rev) => (
                     <div
                       key={rev.id}
-                      className="rounded-2xl p-4 bg-white/55 border border-[var(--cb-border)] space-y-1.5"
+                      className="rounded-2xl p-4 bg-white/55 border border-[var(--cb-border)] space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -491,6 +521,14 @@ export function StoreDetailView({
                       <p className="text-sm text-[var(--cb-ink-muted)] leading-relaxed">
                         {rev.comment}
                       </p>
+                      {rev.imageUrl && (/^https?:\/\//i.test(rev.imageUrl) || rev.imageUrl.startsWith('/')) && (
+                        <img
+                          src={rev.imageUrl}
+                          alt={`Review photo by ${rev.authorName}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full max-w-xs h-40 object-cover rounded-xl border border-[var(--cb-border)]"
+                        />
+                      )}
                     </div>
                   ))
                 )}

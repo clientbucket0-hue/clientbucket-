@@ -1,4 +1,11 @@
 import { supabase } from '../supabaceClient.js';
+import {
+  VENDORA_MEDIA_BUCKET,
+  createVendoraMediaSignedUrl,
+  getVendoraMediaPublicUrl,
+  removeVendoraMediaFile,
+  uploadVendoraFile,
+} from './storage';
 import type {
   AiDecision,
   AiSkill,
@@ -13,7 +20,7 @@ import type {
   UserFile,
 } from '../types';
 
-export const STORAGE_BUCKET = 'app-files';
+export const STORAGE_BUCKET = VENDORA_MEDIA_BUCKET;
 const SIGNED_URL_SECONDS = 3600;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -61,12 +68,7 @@ export function buildStoragePath(
 }
 
 export async function createSignedFileUrl(storagePath: string): Promise<string | undefined> {
-  if (!storagePath || storagePath.includes('..')) return undefined;
-  const { data, error } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .createSignedUrl(storagePath, SIGNED_URL_SECONDS);
-  if (error) return undefined;
-  return data?.signedUrl;
+  return createVendoraMediaSignedUrl(storagePath, SIGNED_URL_SECONDS);
 }
 
 function toSupabaseError(error: { code?: string; message?: string } | null | undefined, table: string): Error {
@@ -122,6 +124,7 @@ type DbReviewRow = {
   author_name: string;
   rating: number;
   comment: string;
+  image_url?: string | null;
   status: Review['status'];
   ai_risk_reason?: string | null;
   ai_matched_skill?: string | null;
@@ -228,6 +231,7 @@ function mapReview(row: DbReviewRow): Review {
     authorName: row.author_name,
     rating: row.rating,
     comment: row.comment,
+    imageUrl: row.image_url ?? undefined,
     status: row.status,
     aiRiskReason: row.ai_risk_reason ?? undefined,
     aiMatchedSkill: row.ai_matched_skill ?? undefined,
@@ -402,9 +406,12 @@ export async function fetchUserFiles(userId: string): Promise<UserFile[]> {
   const rows = data as DbFileRow[];
   return Promise.all(
     rows.map(async (row): Promise<UserFile> => {
-      const storageUrl = row.storage_path
-        ? await createSignedFileUrl(row.storage_path)
-        : undefined;
+      const storageUrl =
+        row.storage_path &&
+        row.storage_path.startsWith(`${userId}/`) &&
+        !row.storage_path.includes('..')
+          ? await createSignedFileUrl(row.storage_path)
+          : undefined;
       return {
         id: row.id,
         ownerId: row.user_id,
@@ -496,6 +503,7 @@ export async function createReviewRecord(
     storeId: string;
     rating: number;
     comment: string;
+    imageUrl?: string;
     status: Review['status'];
     aiRiskReason: string;
     aiMatchedSkill: string;
@@ -509,6 +517,7 @@ export async function createReviewRecord(
       author_name: authorName.slice(0, 100),
       rating: payload.rating,
       comment: payload.comment.slice(0, 800),
+      image_url: payload.imageUrl ?? null,
       status: payload.status,
       ai_risk_reason: payload.aiRiskReason.slice(0, 400),
       ai_matched_skill: payload.aiMatchedSkill.slice(0, 120),
@@ -517,6 +526,129 @@ export async function createReviewRecord(
     .single();
   if (error) throw toSupabaseError(error, 'reviews');
   return mapReview(data as DbReviewRow);
+}
+
+// ---------- Admin Moderation Queries & Actions (RLS-enforced) ----------
+
+export async function fetchAdminHeldStores(): Promise<Store[]> {
+  const { data, error } = await supabase
+    .from('stores')
+    .select('*')
+    .eq('status', 'hold')
+    .order('created_at', { ascending: false })
+    .limit(40);
+  if (error) throw toSupabaseError(error, 'stores');
+  return (data as DbStoreRow[]).map(mapStore);
+}
+
+export async function fetchAdminHeldReviews(): Promise<Review[]> {
+  const { data, error } = await supabase
+    .from('reviews')
+    .select('*')
+    .eq('status', 'hold')
+    .order('created_at', { ascending: false })
+    .limit(40);
+  if (error) throw toSupabaseError(error, 'reviews');
+  return (data as DbReviewRow[]).map(mapReview);
+}
+
+export async function fetchAdminReports(): Promise<Report[]> {
+  const { data, error } = await supabase
+    .from('reports')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(40);
+  if (error) throw toSupabaseError(error, 'reports');
+  return (data as DbReportRow[]).map(mapReport);
+}
+
+export async function fetchAdminDecisions(): Promise<AiDecision[]> {
+  const { data, error } = await supabase
+    .from('ai_decisions')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) throw toSupabaseError(error, 'ai_decisions');
+  return (data as DbDecisionRow[]).map(mapDecision);
+}
+
+export async function moderateStoreRecord(
+  storeId: string,
+  status: Store['status']
+): Promise<void> {
+  const { error } = await supabase
+    .from('stores')
+    .update({ status })
+    .eq('id', storeId);
+  if (error) throw toSupabaseError(error, 'stores');
+}
+
+export async function moderateReviewRecord(
+  reviewId: string,
+  status: Review['status']
+): Promise<void> {
+  const { error } = await supabase
+    .from('reviews')
+    .update({ status })
+    .eq('id', reviewId);
+  if (error) throw toSupabaseError(error, 'reviews');
+}
+
+export async function resolveReportRecord(
+  reportId: string,
+  status: 'resolved' | 'dismissed'
+): Promise<void> {
+  const { error } = await supabase
+    .from('reports')
+    .update({ status })
+    .eq('id', reportId);
+  if (error) throw toSupabaseError(error, 'reports');
+}
+
+export async function updateAiDecisionRecord(
+  decisionId: string,
+  patch: {
+    adminDecision: AiDecision['adminDecision'];
+    adminNote?: string;
+    learnedSkillName?: string;
+  }
+): Promise<void> {
+  const { error } = await supabase
+    .from('ai_decisions')
+    .update({
+      admin_decision: patch.adminDecision,
+      admin_note: patch.adminNote?.slice(0, 600) ?? null,
+      learned_skill_name: patch.learnedSkillName?.slice(0, 120) ?? null,
+    })
+    .eq('id', decisionId);
+  if (error) throw toSupabaseError(error, 'ai_decisions');
+}
+
+export async function insertAiSkillRecord(
+  userId: string,
+  skill: {
+    name: string;
+    category: string;
+    description: string;
+    playbookRule: string;
+    defaultAction: AiSkill['defaultAction'];
+    keywords: string[];
+    examplesCount: number;
+  }
+): Promise<void> {
+  const { error } = await supabase.from('ai_skills').insert({
+    user_id: userId,
+    name: skill.name.slice(0, 120),
+    category: skill.category.slice(0, 80),
+    is_hero: false,
+    description: skill.description.slice(0, 600),
+    playbook_rule: skill.playbookRule.slice(0, 800),
+    default_action: skill.defaultAction,
+    keywords: skill.keywords.slice(0, 15),
+    examples_count: skill.examplesCount,
+    source: 'learned',
+  });
+  if (error) throw toSupabaseError(error, 'ai_skills');
 }
 
 export async function createReportRecord(
@@ -595,6 +727,9 @@ export async function uploadUserFileRecord(
   file: File,
   featureName = 'user-files'
 ): Promise<UserFile> {
+  if (file.size <= 0) {
+    throw new Error('Selected file is empty.');
+  }
   if (file.size > MAX_UPLOAD_BYTES) {
     throw new Error('Maximum file size is 10 MB.');
   }
@@ -603,15 +738,13 @@ export async function uploadUserFileRecord(
   const mimeType = (file.type || 'application/octet-stream').slice(0, 100);
   const storagePath = buildStoragePath(userId, featureName, itemId, file.name, mimeType);
 
-  const { data: uploadData, error: uploadError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .upload(storagePath, file, {
-      contentType: mimeType,
-      upsert: false,
-    });
-  if (uploadError) throw uploadError;
+  const uploaded = await uploadVendoraFile(file, storagePath, {
+    contentType: mimeType,
+    cacheControl: '3600',
+    upsert: false,
+  });
 
-  const savedPath = uploadData?.path || storagePath;
+  const savedPath = uploaded.path;
   const fileKind: FileKind = mimeType.startsWith('image/') ? 'image' : 'document';
 
   const { data: row, error: insertError } = await supabase
@@ -630,11 +763,11 @@ export async function uploadUserFileRecord(
 
   if (insertError) {
     // Clean up orphaned storage object if metadata insert fails
-    await supabase.storage.from(STORAGE_BUCKET).remove([savedPath]);
+    await removeVendoraMediaFile(savedPath).catch(() => {});
     throw toSupabaseError(insertError, 'user_files');
   }
 
-  const storageUrl = await createSignedFileUrl(savedPath);
+  const storageUrl = uploaded.publicUrl || getVendoraMediaPublicUrl(savedPath);
   const dbRow = row as DbFileRow;
   return {
     id: dbRow.id,
@@ -655,12 +788,7 @@ export async function deleteUserFileRecord(userId: string, record: UserFile): Pr
     if (!record.storagePath.startsWith(`${userId}/`) || record.storagePath.includes('..')) {
       throw new Error('Cannot delete a file outside your user folder.');
     }
-    const { error: removeError } = await supabase.storage
-      .from(STORAGE_BUCKET)
-      .remove([record.storagePath]);
-    if (removeError && !/not found/i.test(removeError.message)) {
-      throw removeError;
-    }
+    await removeVendoraMediaFile(record.storagePath);
   }
   const { error } = await supabase
     .from('user_files')

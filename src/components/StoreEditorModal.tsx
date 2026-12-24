@@ -4,6 +4,7 @@ import type { Store, StoreInteriorTheme, StoreItem } from '../types';
 import { COUNTRIES, STORE_CATEGORIES } from '../types';
 import { CITY_PRESETS } from '../data/showcase';
 import type { Translations } from '../lib/i18n';
+import { VendoraMediaUploader } from './VendoraMediaUploader';
 
 interface StoreEditorModalProps {
   mode: 'add' | 'manage';
@@ -71,6 +72,7 @@ export function StoreEditorModal({
   const [itemCurrency, setItemCurrency] = useState('USD');
   const [itemDesc, setItemDesc] = useState('');
   const [itemClip, setItemClip] = useState('');
+  const [itemImageUrl, setItemImageUrl] = useState('');
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -158,12 +160,14 @@ export function StoreEditorModal({
         currency: itemCurrency,
         description: itemDesc.trim().slice(0, 180) || 'Contact seller for details.',
         categoryClip: itemClip.trim().slice(0, 40) || category,
+        imageUrl: itemImageUrl.trim() || undefined,
       },
     ]);
     setItemName('');
     setItemPrice('');
     setItemDesc('');
     setItemClip('');
+    setItemImageUrl('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -487,6 +491,22 @@ export function StoreEditorModal({
               </label>
             </div>
 
+            <div className="rounded-2xl p-4 bg-white/60 border border-[var(--cb-border)]">
+              <VendoraMediaUploader
+                folder="stores"
+                label="Upload store banner image"
+                initialPreviewUrl={bannerMode === 'custom' ? customBannerUrl : ''}
+                onUploaded={(media) => {
+                  setBannerMode('custom');
+                  setCustomBannerUrl(media.publicUrl);
+                }}
+                onClear={() => {
+                  setCustomBannerUrl('');
+                  setBannerMode('preset');
+                }}
+              />
+            </div>
+
             {bannerMode === 'custom' && (
               <div className="space-y-2">
                 <label className="block space-y-1 text-xs font-medium text-[var(--cb-ink-muted)]">
@@ -682,6 +702,16 @@ export function StoreEditorModal({
                 </button>
               </div>
 
+              <div className="rounded-2xl p-3 bg-white/60 border border-[var(--cb-border)]">
+                <VendoraMediaUploader
+                  folder="products"
+                  label="Product image (optional)"
+                  initialPreviewUrl={itemImageUrl}
+                  onUploaded={(media) => setItemImageUrl(media.publicUrl)}
+                  onClear={() => setItemImageUrl('')}
+                />
+              </div>
+
               {items.length > 0 && (
                 <div className="space-y-1.5">
                   {items.map((it) => (
@@ -689,9 +719,19 @@ export function StoreEditorModal({
                       key={it.id}
                       className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-white/70 border border-[var(--cb-border)] text-xs"
                     >
-                      <span className="truncate font-medium">
-                        {it.name} — <span className="font-mono">{it.currency} {it.price}</span>
-                      </span>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {it.imageUrl && (/^https?:\/\//i.test(it.imageUrl) || it.imageUrl.startsWith('/')) && (
+                          <img
+                            src={it.imageUrl}
+                            alt={it.name}
+                            referrerPolicy="no-referrer"
+                            className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[var(--cb-border)]"
+                          />
+                        )}
+                        <span className="truncate font-medium">
+                          {it.name} — <span className="font-mono">{it.currency} {it.price}</span>
+                        </span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}

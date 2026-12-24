@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../supabaceClient.js';
+import { getPostLoginRoute } from '../lib/authRedirect';
 
 interface SignUpProps {
-  onAuthSuccess?: () => void;
+  onAuthSuccess?: () => void | Promise<void>;
   onNavigateLogin?: () => void;
   onContinueAsGuest?: () => void;
 }
@@ -42,9 +43,9 @@ export default function SignUp({
 
       if (!signUpError && data.session) {
         if (onAuthSuccess) {
-          onAuthSuccess();
+          await onAuthSuccess();
         } else {
-          window.location.href = '/';
+          window.location.href = await getPostLoginRoute('/');
         }
         return;
       }
@@ -57,9 +58,9 @@ export default function SignUp({
 
       if (loginData.session && !loginError) {
         if (onAuthSuccess) {
-          onAuthSuccess();
+          await onAuthSuccess();
         } else {
-          window.location.href = '/';
+          window.location.href = await getPostLoginRoute('/');
         }
         return;
       }

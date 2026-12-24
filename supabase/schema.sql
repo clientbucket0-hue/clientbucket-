@@ -23,6 +23,8 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   display_name text not null default 'ClientBucket Member',
   email text not null default '',
+  role text not null default 'user'
+    check (role in ('user', 'admin')),
   preferred_language text not null default 'en'
     check (preferred_language in ('en', 'ml', 'hi')),
   preferred_surface text not null default 'mix'
@@ -33,10 +35,35 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
+alter table public.profiles
+  add column if not exists role text not null default 'user'
+    check (role in ('user', 'admin'));
+
+create or replace function public.prevent_profile_role_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.role is distinct from old.role
+     and coalesce(auth.role(), '') not in ('', 'service_role')
+  then
+    raise exception 'Only administrators can change account roles.';
+  end if;
+  return new;
+end;
+$$;
+
 drop trigger if exists trg_profiles_updated_at on public.profiles;
 create trigger trg_profiles_updated_at
   before update on public.profiles
   for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_profiles_protect_role on public.profiles;
+create trigger trg_profiles_protect_role
+  before update on public.profiles
+  for each row execute function public.prevent_profile_role_change();
 
 alter table public.profiles enable row level security;
 
@@ -48,7 +75,7 @@ create policy "profiles_select_own" on public.profiles
 drop policy if exists "profiles_insert_own" on public.profiles;
 create policy "profiles_insert_own" on public.profiles
   for insert to authenticated
-  with check ((select auth.uid()) = id);
+  with check ((select auth.uid()) = id and role = 'user');
 
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
@@ -142,6 +169,7 @@ create table if not exists public.reviews (
   author_name text not null default 'Visitor',
   rating integer not null check (rating between 1 and 5),
   comment text not null check (char_length(comment) between 1 and 800),
+  image_url text,
   status text not null default 'hold'
     check (status in ('approved', 'hold', 'removed')),
   ai_risk_reason text,
@@ -149,6 +177,23 @@ create table if not exists public.reviews (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.reviews add column if not exists image_url text;
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = (select auth.uid())
+      and role = 'admin'
+  );
+$$;
 
 create index if not exists idx_reviews_store_id on public.reviews(store_id);
 create index if not exists idx_reviews_user_id on public.reviews(user_id);
@@ -163,7 +208,7 @@ alter table public.reviews enable row level security;
 drop policy if exists "reviews_select_approved_or_own" on public.reviews;
 create policy "reviews_select_approved_or_own" on public.reviews
   for select to anon, authenticated
-  using (status = 'approved' or (select auth.uid()) = user_id);
+  using (status = 'approved' or (select auth.uid()) = user_id or public.is_admin());
 
 drop policy if exists "reviews_insert_own" on public.reviews;
 create policy "reviews_insert_own" on public.reviews
@@ -173,13 +218,13 @@ create policy "reviews_insert_own" on public.reviews
 drop policy if exists "reviews_update_own" on public.reviews;
 create policy "reviews_update_own" on public.reviews
   for update to authenticated
-  using ((select auth.uid()) = user_id)
-  with check ((select auth.uid()) = user_id and status in ('approved', 'hold', 'removed'));
+  using ((select auth.uid()) = user_id or public.is_admin())
+  with check (((select auth.uid()) = user_id and status in ('approved', 'hold', 'removed')) or public.is_admin());
 
 drop policy if exists "reviews_delete_own" on public.reviews;
 create policy "reviews_delete_own" on public.reviews
   for delete to authenticated
-  using ((select auth.uid()) = user_id);
+  using ((select auth.uid()) = user_id or public.is_admin());
 
 -- ----------------------------------------------------------------------------
 -- 4. reports (user-submitted reports for stores or reviews)
@@ -371,42 +416,79 @@ create policy "ai_decisions_delete_own" on public.ai_decisions
   using ((select auth.uid()) = user_id);
 
 -- ----------------------------------------------------------------------------
--- 8. Private Storage Bucket RLS Policies ('app-files')
---    (First create the private bucket named "app-files" under Storage)
+-- 8. Storage Policies consolidated under 'vendora-media' (see section 10 below)
 -- ----------------------------------------------------------------------------
-drop policy if exists "app_files_select_own" on storage.objects;
-drop policy if exists "app_files_insert_own" on storage.objects;
-drop policy if exists "app_files_update_own" on storage.objects;
-drop policy if exists "app_files_delete_own" on storage.objects;
 
-create policy "app_files_select_own" on storage.objects
+-- ----------------------------------------------------------------------------
+-- 9. Admin Moderation RLS Policies (uses public.is_admin() from profiles.role)
+-- ----------------------------------------------------------------------------
+drop policy if exists "stores_admin_select" on public.stores;
+create policy "stores_admin_select" on public.stores
   for select to authenticated
-  using (
-    bucket_id = 'app-files'
-    and (storage.foldername(name))[1] = (select auth.uid())::text
-  );
+  using (public.is_admin());
 
-create policy "app_files_insert_own" on storage.objects
+drop policy if exists "stores_admin_update" on public.stores;
+create policy "stores_admin_update" on public.stores
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+drop policy if exists "reports_admin_select" on public.reports;
+create policy "reports_admin_select" on public.reports
+  for select to authenticated
+  using (public.is_admin());
+
+drop policy if exists "reports_admin_update" on public.reports;
+create policy "reports_admin_update" on public.reports
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+drop policy if exists "ai_decisions_admin_select" on public.ai_decisions;
+create policy "ai_decisions_admin_select" on public.ai_decisions
+  for select to authenticated
+  using (public.is_admin());
+
+drop policy if exists "ai_decisions_admin_update" on public.ai_decisions;
+create policy "ai_decisions_admin_update" on public.ai_decisions
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- 10. Public Media Storage Bucket Policies ('vendora-media')
+--     (Create a public bucket named "vendora-media" under Storage)
+-- ----------------------------------------------------------------------------
+drop policy if exists "vendora_media_public_read" on storage.objects;
+drop policy if exists "vendora_media_insert_own" on storage.objects;
+drop policy if exists "vendora_media_update_own" on storage.objects;
+drop policy if exists "vendora_media_delete_own" on storage.objects;
+
+create policy "vendora_media_public_read" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id = 'vendora-media');
+
+create policy "vendora_media_insert_own" on storage.objects
   for insert to authenticated
   with check (
-    bucket_id = 'app-files'
+    bucket_id = 'vendora-media'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
-create policy "app_files_update_own" on storage.objects
+create policy "vendora_media_update_own" on storage.objects
   for update to authenticated
   using (
-    bucket_id = 'app-files'
+    bucket_id = 'vendora-media'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   )
   with check (
-    bucket_id = 'app-files'
+    bucket_id = 'vendora-media'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
-create policy "app_files_delete_own" on storage.objects
+create policy "vendora_media_delete_own" on storage.objects
   for delete to authenticated
   using (
-    bucket_id = 'app-files'
+    bucket_id = 'vendora-media'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
