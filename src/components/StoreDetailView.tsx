@@ -14,7 +14,7 @@ import {
   Store as StoreIcon,
   X,
 } from 'lucide-react';
-import type { Review, Store, StoreInteriorTheme } from '../types';
+import type { Review, Store, StoreInteriorTheme, StoreItem } from '../types';
 import type { Translations } from '../lib/i18n';
 import { VendoraMediaUploader } from './VendoraMediaUploader';
 
@@ -55,6 +55,10 @@ export function StoreDetailView({
   const [copied, setCopied] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
+  // Per-item selected gallery photo index & lightbox preview
+  const [activePhotoByItem, setActivePhotoByItem] = useState<Record<string, number>>({});
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; alt: string } | null>(null);
+
   // Location / Navigation popup state
   const [locationMenuOpen, setLocationMenuOpen] = useState(false);
   const [locationModalMode, setLocationModalMode] = useState<'location' | 'navigation' | null>(null);
@@ -73,6 +77,16 @@ export function StoreDetailView({
   const [reportDetails, setReportDetails] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
   const [reportDone, setReportDone] = useState('');
+
+  const getItemGallery = (item: StoreItem): string[] => {
+    const raw = [
+      ...(Array.isArray(item.imageUrls) ? item.imageUrls : []),
+      ...(item.imageUrl ? [item.imageUrl] : []),
+    ]
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter((u) => u && (/^https?:\/\//i.test(u) || u.startsWith('/')));
+    return Array.from(new Set(raw));
+  };
 
   useEffect(() => {
     setInteriorTheme(store.interiorTheme || 'paper');
@@ -370,44 +384,96 @@ export function StoreDetailView({
               )}
             </div>
 
-            {/* Featured Items */}
+            {/* Products / Featured Items */}
             <div className="space-y-4">
-              <h2 className="font-display text-2xl font-semibold tracking-tight">
-                {t.featuredItems}
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-2xl font-semibold tracking-tight">
+                  {t.featuredItems}
+                </h2>
+                {store.items && store.items.length > 0 && (
+                  <span className="text-xs text-[var(--cb-ink-subtle)] tabular-nums">
+                    {store.items.length} {store.items.length === 1 ? 'product' : 'products'}
+                  </span>
+                )}
+              </div>
               {store.items && store.items.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {store.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl overflow-hidden border border-[var(--cb-border)] bg-white/60 flex flex-col"
-                    >
-                      {item.imageUrl && (/^https?:\/\//i.test(item.imageUrl) || item.imageUrl.startsWith('/')) && (
-                        <img
-                          src={item.imageUrl}
-                          alt={item.name}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-36 object-cover border-b border-[var(--cb-border)]"
-                        />
-                      )}
-                      <div className="p-4 flex flex-col flex-1 gap-1.5">
-                        <div className="flex items-start justify-between gap-3">
-                          <h3 className="font-semibold text-[15px] leading-snug">
-                            {item.name}
-                          </h3>
-                          <span className="font-mono text-sm font-medium tabular-nums shrink-0 text-[var(--cb-accent)]">
-                            {item.currency} {Number(item.price).toFixed(2)}
+                  {store.items.map((item) => {
+                    const gallery = getItemGallery(item);
+                    const activeIdx = Math.min(activePhotoByItem[item.id] ?? 0, Math.max(0, gallery.length - 1));
+                    const activeImg = gallery[activeIdx];
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-2xl overflow-hidden border border-[var(--cb-border)] bg-white/60 flex flex-col"
+                      >
+                        {activeImg && (
+                          <div className="relative bg-[var(--cb-surface-alt)] border-b border-[var(--cb-border)]">
+                            <button
+                              type="button"
+                              onClick={() => setLightboxImage({ url: activeImg, alt: item.name })}
+                              className="block w-full cursor-zoom-in"
+                              aria-label={`View larger photo of ${item.name}`}
+                            >
+                              <img
+                                src={activeImg}
+                                alt={item.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-44 object-cover"
+                              />
+                            </button>
+                            {gallery.length > 1 && (
+                              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/65 text-white text-[10px] font-mono tabular-nums">
+                                {activeIdx + 1}/{gallery.length}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {gallery.length > 1 && (
+                          <div className="flex items-center gap-1.5 px-3 py-2 bg-white/50 border-b border-[var(--cb-border)] overflow-x-auto">
+                            {gallery.map((url, idx) => (
+                              <button
+                                key={url}
+                                type="button"
+                                onClick={() =>
+                                  setActivePhotoByItem((prev) => ({ ...prev, [item.id]: idx }))
+                                }
+                                aria-label={`Show photo ${idx + 1} for ${item.name}`}
+                                className={`w-10 h-10 rounded-lg overflow-hidden shrink-0 border-2 cursor-pointer transition-all ${
+                                  idx === activeIdx
+                                    ? 'border-[var(--cb-accent)] opacity-100'
+                                    : 'border-transparent opacity-65 hover:opacity-100'
+                                }`}
+                              >
+                                <img
+                                  src={url}
+                                  alt={`${item.name} thumbnail ${idx + 1}`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div className="p-4 flex flex-col flex-1 gap-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <h3 className="font-semibold text-[15px] leading-snug">
+                              {item.name}
+                            </h3>
+                            <span className="font-mono text-sm font-medium tabular-nums shrink-0 text-[var(--cb-accent)]">
+                              {item.currency} {Number(item.price).toFixed(2)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[var(--cb-ink-muted)] leading-relaxed">
+                            {item.description}
+                          </p>
+                          <span className="text-[11px] text-[var(--cb-ink-subtle)] mt-auto pt-1 truncate">
+                            {item.categoryClip}
                           </span>
                         </div>
-                        <p className="text-xs text-[var(--cb-ink-muted)] leading-relaxed">
-                          {item.description}
-                        </p>
-                        <span className="text-[11px] text-[var(--cb-ink-subtle)] mt-auto pt-1">
-                          {item.categoryClip}
-                        </span>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-sm text-[var(--cb-ink-muted)]">
@@ -802,6 +868,35 @@ export function StoreDetailView({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Product Image Lightbox */}
+      {lightboxImage && (/^https?:\/\//i.test(lightboxImage.url) || lightboxImage.url.startsWith('/')) && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="relative max-w-3xl w-full flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              aria-label="Close image preview"
+              className="absolute -top-11 right-0 p-2 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.alt}
+              referrerPolicy="no-referrer"
+              className="max-h-[82vh] w-auto max-w-full rounded-2xl object-contain shadow-2xl"
+            />
+            <p className="text-xs text-white/85 font-medium">{lightboxImage.alt}</p>
+          </div>
         </div>
       )}
     </div>

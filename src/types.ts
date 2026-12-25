@@ -38,6 +38,7 @@ export interface StoreItem {
   description: string;
   categoryClip: string;
   imageUrl?: string;
+  imageUrls?: string[];
 }
 
 export interface Store {

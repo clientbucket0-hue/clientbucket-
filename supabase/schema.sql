@@ -492,3 +492,4 @@ create policy "vendora_media_delete_own" on storage.objects
     bucket_id = 'vendora-media'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
+

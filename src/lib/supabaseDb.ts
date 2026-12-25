@@ -189,6 +189,21 @@ type DbDecisionRow = {
   updated_at?: string;
 };
 
+function normalizeStoreItem(raw: StoreItem): StoreItem {
+  const candidates = [
+    ...(Array.isArray(raw.imageUrls) ? raw.imageUrls : []),
+    ...(raw.imageUrl ? [raw.imageUrl] : []),
+  ]
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter((u) => u && (/^https?:\/\//i.test(u) || u.startsWith('/')));
+  const uniqueImages = Array.from(new Set(candidates));
+  return {
+    ...raw,
+    imageUrl: uniqueImages[0] ?? undefined,
+    imageUrls: uniqueImages,
+  };
+}
+
 function mapStore(row: DbStoreRow): Store {
   return {
     id: row.id,
@@ -212,7 +227,7 @@ function mapStore(row: DbStoreRow): Store {
     locationCity: row.location_city ?? undefined,
     locationLat: row.location_lat ?? undefined,
     locationLng: row.location_lng ?? undefined,
-    items: Array.isArray(row.items) ? row.items : [],
+    items: Array.isArray(row.items) ? row.items.map(normalizeStoreItem) : [],
     categoryClips: Array.isArray(row.category_clips) ? row.category_clips : [],
     status: row.status,
     aiRiskReason: row.ai_risk_reason ?? undefined,
@@ -458,7 +473,7 @@ export async function saveStoreRecord(
     location_city: payload.locationCity ?? null,
     location_lat: typeof payload.locationLat === 'number' ? payload.locationLat : null,
     location_lng: typeof payload.locationLng === 'number' ? payload.locationLng : null,
-    items: payload.items ?? [],
+    items: (payload.items ?? []).map(normalizeStoreItem),
     category_clips: payload.categoryClips ?? [],
     status: meta.status,
     ai_risk_reason: meta.aiRiskReason.slice(0, 500),

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, MapPin, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Crosshair, MapPin, Pencil, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { Store, StoreInteriorTheme, StoreItem } from '../types';
 import { COUNTRIES, STORE_CATEGORIES } from '../types';
 import { CITY_PRESETS } from '../data/showcase';
@@ -66,13 +66,14 @@ export function StoreEditorModal({
   const [items, setItems] = useState<StoreItem[]>([]);
   const [ageConfirmed, setAgeConfirmed] = useState(ageConfirmedDefault);
 
-  // Item draft
+  // Item draft (unlimited products & unlimited images per product)
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [itemName, setItemName] = useState('');
   const [itemPrice, setItemPrice] = useState('');
   const [itemCurrency, setItemCurrency] = useState('USD');
   const [itemDesc, setItemDesc] = useState('');
   const [itemClip, setItemClip] = useState('');
-  const [itemImageUrl, setItemImageUrl] = useState('');
+  const [itemImageUrls, setItemImageUrls] = useState<string[]>([]);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -143,31 +144,80 @@ export function StoreEditorModal({
     );
   };
 
-  const handleAddItem = () => {
-    if (!itemName.trim() || !itemPrice.trim()) return;
-    if (items.length >= 12) {
-      setError('Maximum 12 featured items per store.');
-      return;
-    }
-    const priceNum = Number(itemPrice);
-    if (!Number.isFinite(priceNum) || priceNum < 0) return;
-    setItems((prev) => [
-      ...prev,
-      {
-        id: `item-${Date.now()}-${prev.length}`,
-        name: itemName.trim().slice(0, 80),
-        price: priceNum,
-        currency: itemCurrency,
-        description: itemDesc.trim().slice(0, 180) || 'Contact seller for details.',
-        categoryClip: itemClip.trim().slice(0, 40) || category,
-        imageUrl: itemImageUrl.trim() || undefined,
-      },
-    ]);
+  const resetItemDraft = () => {
+    setEditingItemId(null);
     setItemName('');
     setItemPrice('');
     setItemDesc('');
     setItemClip('');
-    setItemImageUrl('');
+    setItemImageUrls([]);
+  };
+
+  const handleEditItem = (item: StoreItem) => {
+    setEditingItemId(item.id);
+    setItemName(item.name);
+    setItemPrice(String(item.price));
+    setItemCurrency(item.currency || 'USD');
+    setItemDesc(item.description || '');
+    setItemClip(item.categoryClip || '');
+    const merged = Array.from(
+      new Set([
+        ...(Array.isArray(item.imageUrls) ? item.imageUrls : []),
+        ...(item.imageUrl ? [item.imageUrl] : []),
+      ].filter(Boolean))
+    );
+    setItemImageUrls(merged);
+  };
+
+  const handleAddOrUpdateItem = () => {
+    if (!itemName.trim() || !itemPrice.trim()) {
+      setError('Please enter a product name and price.');
+      return;
+    }
+    const priceNum = Number(itemPrice);
+    if (!Number.isFinite(priceNum) || priceNum < 0) {
+      setError('Please enter a valid non-negative price.');
+      return;
+    }
+    setError('');
+    const cleanedUrls = itemImageUrls
+      .map((u) => u.trim())
+      .filter((u) => u && (/^https?:\/\//i.test(u) || u.startsWith('/')));
+    const uniqueUrls = Array.from(new Set(cleanedUrls));
+
+    if (editingItemId) {
+      setItems((prev) =>
+        prev.map((existing) =>
+          existing.id === editingItemId
+            ? {
+                ...existing,
+                name: itemName.trim().slice(0, 80),
+                price: priceNum,
+                currency: itemCurrency,
+                description: itemDesc.trim().slice(0, 500) || 'Contact seller for details.',
+                categoryClip: itemClip.trim().slice(0, 40) || category,
+                imageUrl: uniqueUrls[0] || undefined,
+                imageUrls: uniqueUrls,
+              }
+            : existing
+        )
+      );
+    } else {
+      setItems((prev) => [
+        ...prev,
+        {
+          id: `item-${Date.now()}-${prev.length}`,
+          name: itemName.trim().slice(0, 80),
+          price: priceNum,
+          currency: itemCurrency,
+          description: itemDesc.trim().slice(0, 500) || 'Contact seller for details.',
+          categoryClip: itemClip.trim().slice(0, 40) || category,
+          imageUrl: uniqueUrls[0] || undefined,
+          imageUrls: uniqueUrls,
+        },
+      ]);
+    }
+    resetItemDraft();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -650,19 +700,28 @@ export function StoreEditorModal({
               )}
             </div>
 
-            {/* Featured Items */}
+            {/* Products / Featured Items (Unlimited products & images) */}
             <div className="pt-3 border-t border-[var(--cb-border)] space-y-3">
-              <h3 className="text-sm font-semibold">{t.featuredItems} ({items.length}/12)</h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">
+                  {t.featuredItems} ({items.length})
+                </h3>
+                <span className="text-[11px] text-[var(--cb-ink-subtle)]">
+                  No product or photo limit
+                </span>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                 <input
                   value={itemName}
                   onChange={(e) => setItemName(e.target.value)}
-                  placeholder="Item name"
+                  placeholder="Product name"
                   className="sm:col-span-2 rounded-xl px-3 py-2 text-xs bg-white border border-[var(--cb-border)]"
                 />
                 <input
                   type="number"
                   step="0.01"
+                  min="0"
                   value={itemPrice}
                   onChange={(e) => setItemPrice(e.target.value)}
                   placeholder="Price"
@@ -695,53 +754,133 @@ export function StoreEditorModal({
                 />
                 <button
                   type="button"
-                  onClick={handleAddItem}
+                  onClick={handleAddOrUpdateItem}
                   className="frosted-btn px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
                 >
-                  Add item
+                  {editingItemId ? 'Update item' : 'Add item'}
                 </button>
+                {editingItemId && (
+                  <button
+                    type="button"
+                    onClick={resetItemDraft}
+                    className="px-3 py-2 rounded-xl text-xs font-medium text-[var(--cb-ink-muted)] hover:bg-[var(--cb-surface-alt)] cursor-pointer"
+                  >
+                    Cancel edit
+                  </button>
+                )}
               </div>
 
-              <div className="rounded-2xl p-3 bg-white/60 border border-[var(--cb-border)]">
+              <div className="rounded-2xl p-3 bg-white/60 border border-[var(--cb-border)] space-y-3">
                 <VendoraMediaUploader
                   folder="products"
-                  label="Product image (optional)"
-                  initialPreviewUrl={itemImageUrl}
-                  onUploaded={(media) => setItemImageUrl(media.publicUrl)}
-                  onClear={() => setItemImageUrl('')}
+                  label={`Product images (${itemImageUrls.length} added)`}
+                  helperText="Select one or many images — JPEG, PNG, WebP, GIF up to 5 MB each"
+                  multiple
+                  resetAfterUpload
+                  onUploadedMany={(mediaList) => {
+                    setItemImageUrls((prev) =>
+                      Array.from(new Set([...prev, ...mediaList.map((m) => m.publicUrl)]))
+                    );
+                  }}
                 />
+
+                {itemImageUrls.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                    {itemImageUrls.map((url, idx) => (
+                      <div
+                        key={url}
+                        className="relative group rounded-xl overflow-hidden border border-[var(--cb-border)] bg-white aspect-square"
+                      >
+                        <img
+                          src={url}
+                          alt={`Product preview ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        {idx === 0 && (
+                          <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded-md bg-black/70 text-white text-[9px] font-medium">
+                            Cover
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItemImageUrls((prev) => prev.filter((u) => u !== url))
+                          }
+                          aria-label={`Remove product image ${idx + 1}`}
+                          className="absolute top-1 right-1 p-1 rounded-full bg-black/65 text-white hover:bg-rose-600 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {items.length > 0 && (
                 <div className="space-y-1.5">
-                  {items.map((it) => (
-                    <div
-                      key={it.id}
-                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-white/70 border border-[var(--cb-border)] text-xs"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {it.imageUrl && (/^https?:\/\//i.test(it.imageUrl) || it.imageUrl.startsWith('/')) && (
-                          <img
-                            src={it.imageUrl}
-                            alt={it.name}
-                            referrerPolicy="no-referrer"
-                            className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[var(--cb-border)]"
-                          />
-                        )}
-                        <span className="truncate font-medium">
-                          {it.name} — <span className="font-mono">{it.currency} {it.price}</span>
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}
-                        aria-label={`Remove ${it.name}`}
-                        className="text-rose-700 hover:bg-rose-50 p-1 rounded-lg cursor-pointer"
+                  {items.map((it) => {
+                    const gallery = Array.from(
+                      new Set([
+                        ...(Array.isArray(it.imageUrls) ? it.imageUrls : []),
+                        ...(it.imageUrl ? [it.imageUrl] : []),
+                      ].filter((u) => /^https?:\/\//i.test(u) || u.startsWith('/')))
+                    );
+                    return (
+                      <div
+                        key={it.id}
+                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-white/70 border border-[var(--cb-border)] text-xs"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {gallery[0] && (
+                            <div className="relative shrink-0">
+                              <img
+                                src={gallery[0]}
+                                alt={it.name}
+                                referrerPolicy="no-referrer"
+                                className="w-9 h-9 rounded-lg object-cover border border-[var(--cb-border)]"
+                              />
+                              {gallery.length > 1 && (
+                                <span className="absolute -bottom-1 -right-1 px-1 rounded bg-[var(--cb-accent)] text-white text-[9px] font-mono leading-tight">
+                                  {gallery.length}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">
+                              {it.name} — <span className="font-mono">{it.currency} {it.price}</span>
+                            </p>
+                            <p className="text-[11px] text-[var(--cb-ink-subtle)] truncate">
+                              {gallery.length} {gallery.length === 1 ? 'image' : 'images'} · {it.categoryClip}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleEditItem(it)}
+                            aria-label={`Edit ${it.name}`}
+                            className="text-[var(--cb-ink-muted)] hover:bg-[var(--cb-surface-alt)] p-1.5 rounded-lg cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setItems((prev) => prev.filter((x) => x.id !== it.id));
+                              if (editingItemId === it.id) resetItemDraft();
+                            }}
+                            aria-label={`Remove ${it.name}`}
+                            className="text-rose-700 hover:bg-rose-50 p-1.5 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

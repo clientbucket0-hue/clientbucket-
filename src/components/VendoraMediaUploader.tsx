@@ -19,7 +19,10 @@ interface VendoraMediaUploaderProps {
   recordId?: string;
   dark?: boolean;
   disabled?: boolean;
+  multiple?: boolean;
+  resetAfterUpload?: boolean;
   onUploaded?: (media: UploadedMedia) => void;
+  onUploadedMany?: (mediaList: UploadedMedia[]) => void;
   onClear?: () => void;
 }
 
@@ -30,13 +33,16 @@ function isSafePreviewUrl(url: string): boolean {
 export function VendoraMediaUploader({
   folder,
   label = 'Upload image',
-  helperText = 'JPEG, PNG, WebP, or GIF up to 5 MB',
+  helperText = 'JPEG, PNG, WebP, or GIF up to 5 MB each',
   initialPreviewUrl = '',
   table,
   recordId,
   dark = false,
   disabled = false,
+  multiple = false,
+  resetAfterUpload = false,
   onUploaded,
+  onUploadedMany,
   onClear,
 }: VendoraMediaUploaderProps) {
   const inputId = useId();
@@ -45,14 +51,15 @@ export function VendoraMediaUploader({
 
   const [previewUrl, setPreviewUrl] = useState<string>(initialPreviewUrl);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [uploadedPath, setUploadedPath] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!objectUrlRef.current) {
+    if (!objectUrlRef.current && !resetAfterUpload) {
       setPreviewUrl(initialPreviewUrl);
     }
-  }, [initialPreviewUrl]);
+  }, [initialPreviewUrl, resetAfterUpload]);
 
   useEffect(() => {
     return () => {
@@ -71,11 +78,64 @@ export function VendoraMediaUploader({
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    if (fileList.length === 0) return;
 
     setError(null);
+    setUploadProgress('');
 
+    // Multi-file upload mode (e.g. unlimited product images)
+    if (multiple || fileList.length > 1) {
+      const validFiles: File[] = [];
+      const errors: string[] = [];
+      for (const file of fileList) {
+        const validationError = validateVendoraMediaFile(file);
+        if (validationError) {
+          errors.push(`${file.name}: ${validationError}`);
+        } else {
+          validFiles.push(file);
+        }
+      }
+
+      if (validFiles.length === 0) {
+        setError(errors.join(' '));
+        e.target.value = '';
+        return;
+      }
+
+      setUploading(true);
+      const uploadedItems: UploadedMedia[] = [];
+      try {
+        for (let i = 0; i < validFiles.length; i++) {
+          const file = validFiles[i];
+          setUploadProgress(`Uploading ${i + 1} of ${validFiles.length}...`);
+          try {
+            const media = await uploadVendoraMedia(file, folder);
+            uploadedItems.push(media);
+            onUploaded?.(media);
+          } catch (err) {
+            errors.push(`${file.name}: ${err instanceof Error ? err.message : 'Upload failed.'}`);
+          }
+        }
+        if (uploadedItems.length > 0) {
+          onUploadedMany?.(uploadedItems);
+          setUploadedPath(`${uploadedItems.length} uploaded`);
+          if (!resetAfterUpload) {
+            setPreviewUrl(uploadedItems[uploadedItems.length - 1].publicUrl);
+          }
+        }
+        if (errors.length > 0) {
+          setError(errors.join(' '));
+        }
+      } finally {
+        setUploading(false);
+        setUploadProgress('');
+        e.target.value = '';
+      }
+      return;
+    }
+
+    const file = fileList[0];
     const validationError = validateVendoraMediaFile(file);
     if (validationError) {
       setError(validationError);
@@ -84,9 +144,11 @@ export function VendoraMediaUploader({
     }
 
     revokeLocalPreview();
-    const localUrl = URL.createObjectURL(file);
-    objectUrlRef.current = localUrl;
-    setPreviewUrl(localUrl);
+    if (!resetAfterUpload) {
+      const localUrl = URL.createObjectURL(file);
+      objectUrlRef.current = localUrl;
+      setPreviewUrl(localUrl);
+    }
     setUploading(true);
 
     try {
@@ -97,12 +159,16 @@ export function VendoraMediaUploader({
       }
 
       revokeLocalPreview();
-      setPreviewUrl(media.publicUrl);
+      if (resetAfterUpload) {
+        setPreviewUrl('');
+      } else {
+        setPreviewUrl(media.publicUrl);
+      }
       setUploadedPath(media.path);
       onUploaded?.(media);
     } catch (err) {
       revokeLocalPreview();
-      setPreviewUrl(initialPreviewUrl);
+      setPreviewUrl(resetAfterUpload ? '' : initialPreviewUrl);
       setUploadedPath(null);
       setError(err instanceof Error ? err.message : 'Unable to upload image.');
     } finally {
@@ -147,6 +213,7 @@ export function VendoraMediaUploader({
           ref={inputRef}
           id={inputId}
           type="file"
+          multiple={multiple}
           accept={ALLOWED_MEDIA_MIME_TYPES.join(',')}
           disabled={disabled || uploading}
           onChange={handleFileChange}
@@ -167,17 +234,21 @@ export function VendoraMediaUploader({
           {uploading ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Uploading...
+              {uploadProgress || 'Uploading...'}
             </>
           ) : (
             <>
               <ImagePlus className="w-3.5 h-3.5" />
-              {previewUrl ? 'Replace image' : 'Choose image'}
+              {multiple
+                ? 'Add images'
+                : previewUrl
+                ? 'Replace image'
+                : 'Choose image'}
             </>
           )}
         </label>
 
-        {previewUrl && !uploading && (
+        {previewUrl && !resetAfterUpload && !uploading && (
           <button
             type="button"
             onClick={handleClear}
@@ -199,7 +270,7 @@ export function VendoraMediaUploader({
               dark ? 'text-emerald-300' : 'text-emerald-700'
             }`}
           >
-            Uploaded
+            {multiple ? uploadedPath : 'Uploaded'}
           </span>
         )}
       </div>
@@ -215,7 +286,7 @@ export function VendoraMediaUploader({
         </p>
       )}
 
-      {previewUrl && isSafePreviewUrl(previewUrl) && (
+      {!resetAfterUpload && previewUrl && isSafePreviewUrl(previewUrl) && (
         <div
           className={`relative w-full max-w-xs h-32 rounded-2xl overflow-hidden border ${
             dark
