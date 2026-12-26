@@ -9,6 +9,8 @@ import {
 import type {
   AiDecision,
   AiSkill,
+  BargainMessage,
+  BargainOffer,
   FileKind,
   Language,
   Report,
@@ -19,6 +21,22 @@ import type {
   SurfaceMode,
   UserFile,
 } from '../types';
+import {
+  acceptBargainOffer,
+  handleSendOfferClick,
+  loadAccountBargains,
+  sendBargainOffer,
+  type BargainMessageRow,
+  type BargainRow,
+  type SendBargainOfferPayload,
+} from './bargainService';
+
+export {
+  acceptBargainOffer,
+  handleSendOfferClick,
+  loadAccountBargains,
+  sendBargainOffer,
+};
 
 export const STORAGE_BUCKET = VENDORA_MEDIA_BUCKET;
 const SIGNED_URL_SECONDS = 3600;
@@ -490,7 +508,11 @@ export async function saveStoreRecord(
       .select()
       .single();
     if (error) throw toSupabaseError(error, 'stores');
-    return mapStore(data as DbStoreRow);
+    const mapped = mapStore(data as DbStoreRow);
+    if (mapped.status === 'approved') {
+      await syncStoreToSalesCatalog(userId, mapped).catch(() => {});
+    }
+    return mapped;
   }
 
   const { data, error } = await supabase
@@ -499,7 +521,11 @@ export async function saveStoreRecord(
     .select()
     .single();
   if (error) throw toSupabaseError(error, 'stores');
-  return mapStore(data as DbStoreRow);
+  const mapped = mapStore(data as DbStoreRow);
+  if (mapped.status === 'approved') {
+    await syncStoreToSalesCatalog(userId, mapped).catch(() => {});
+  }
+  return mapped;
 }
 
 export async function deleteStoreRecord(userId: string, storeId: string): Promise<void> {
@@ -812,3 +838,405 @@ export async function deleteUserFileRecord(userId: string, record: UserFile): Pr
     .eq('user_id', userId);
   if (error) throw toSupabaseError(error, 'user_files');
 }
+
+// ---------- Public Sales Stores, Store Products, Bargains & Messages ----------
+
+export interface PublicSalesStoreRow {
+  id: string;
+  store_name: string;
+  slug?: string | null;
+  owner_id: string;
+}
+
+export interface SendBargainParams {
+  storeId: string;
+  storeName?: string;
+  productId: string;
+  productTitle?: string;
+  sellerId: string;
+  originalPrice: number;
+  offeredPrice: number;
+  currency?: string;
+  note?: string;
+}
+
+function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  const code = error?.code || '';
+  const msg = error?.message || '';
+  return code === '42P01' || code === 'PGRST205' || /could not find the table/i.test(msg);
+}
+
+function isMissingColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  const code = error?.code || '';
+  const msg = error?.message || '';
+  return code === '42703' || code === 'PGRST204' || /could not find the .* column/i.test(msg);
+}
+
+export async function syncStoreToSalesCatalog(
+  sellerId: string,
+  store: Store
+): Promise<void> {
+  if (store.ownerId !== sellerId) return;
+  const safeStoreId = String(store.id).slice(0, 128);
+  const { error: storeErr } = await supabase
+    .from('public_sales_stores')
+    .upsert(
+      {
+        id: safeStoreId,
+        owner_id: sellerId,
+        store_name: (store.name || 'ClientBucket Store').slice(0, 140),
+        is_active: store.status === 'approved',
+      },
+      { onConflict: 'id' }
+    );
+  if (storeErr) {
+    if (isMissingTableError(storeErr)) return;
+    console.warn('public_sales_stores sync skipped:', storeErr.message);
+    return;
+  }
+
+  const items = Array.isArray(store.items) ? store.items : [];
+  if (items.length === 0) return;
+
+  const productRows = items.map((item) => ({
+    id: String(item.id).slice(0, 128),
+    store_id: safeStoreId,
+    seller_id: sellerId,
+    title: (item.name || 'Item').slice(0, 160),
+    price: Math.max(0, Math.round((Number(item.price) || 0) * 100) / 100),
+    currency: (item.currency || 'USD').slice(0, 10),
+    is_active: store.status === 'approved',
+  }));
+
+  const { error: prodErr } = await supabase
+    .from('store_products')
+    .upsert(productRows, { onConflict: 'id' });
+  if (prodErr && !isMissingTableError(prodErr)) {
+    console.warn('store_products sync skipped:', prodErr.message);
+  }
+}
+
+export async function fetchPublicSalesStores(): Promise<PublicSalesStoreRow[]> {
+  const { data, error } = await supabase
+    .from('public_sales_stores')
+    .select('id, store_name, slug, owner_id')
+    .eq('is_active', true);
+  if (error) {
+    if (isMissingTableError(error)) return [];
+    throw toSupabaseError(error, 'public_sales_stores');
+  }
+  return (data ?? []) as PublicSalesStoreRow[];
+}
+
+export async function sendBargainToSupabase(
+  client: typeof supabase,
+  params: SendBargainOfferPayload
+): Promise<DbBargainRow> {
+  const res = await sendBargainOffer(client, params);
+  if (!res.ok) {
+    throw new Error(res.message);
+  }
+  return res.bargain;
+}
+
+type DbBargainRow = BargainRow;
+type DbBargainMessageRow = BargainMessageRow;
+
+function sanitizeImageUrl(url?: string | null): string | undefined {
+  if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+function mapBargainMessage(row: DbBargainMessageRow, fallbackBargainId = ''): BargainMessage {
+  return {
+    id: row.id,
+    bargainId: row.bargain_id || fallbackBargainId,
+    senderId: row.sender_id,
+    messageType: row.message_type,
+    price: row.price !== null && row.price !== undefined ? Number(row.price) : undefined,
+    body: row.body ?? '',
+    createdAt: row.created_at,
+  };
+}
+
+function unwrapSingle<T>(val: T | T[] | null | undefined): T | undefined {
+  if (Array.isArray(val)) return val[0];
+  return val ?? undefined;
+}
+
+function mapBargainRow(
+  row: DbBargainRow,
+  context?: {
+    storeName?: string;
+    productName?: string;
+    productImageUrl?: string;
+    currency?: string;
+    buyerName?: string;
+    sellerName?: string;
+    message?: string;
+    messages?: BargainMessage[];
+  }
+): BargainOffer {
+  const embeddedStore = unwrapSingle(row.store);
+  const embeddedProduct = unwrapSingle(row.product);
+  const embeddedMessages = Array.isArray(row.messages)
+    ? [...row.messages]
+        .sort((a, b) =>
+          String(a.created_at || '').localeCompare(String(b.created_at || ''))
+        )
+        .map((m) => mapBargainMessage(m, row.id))
+    : undefined;
+  const resolvedMessages = context?.messages ?? embeddedMessages;
+
+  const currency = row.currency || embeddedProduct?.currency || context?.currency || 'USD';
+  const buyerName = row.buyer_name || context?.buyerName || 'Buyer';
+  const sellerName = row.seller_name || context?.sellerName || 'Seller';
+  const storeName = row.store_name || embeddedStore?.store_name || context?.storeName || 'Store';
+  const productName =
+    row.product_name ||
+    embeddedProduct?.title ||
+    context?.productName ||
+    `Product ${row.product_id.slice(0, 8)}`;
+  const offeredPrice = Number(row.offered_price);
+  const firstOfferNote = resolvedMessages?.find((m) => m.messageType === 'offer' && m.body)?.body;
+  return {
+    id: row.id,
+    storeId: row.store_id,
+    storeName,
+    productId: row.product_id,
+    productName,
+    productImageUrl: sanitizeImageUrl(row.product_image_url) ?? sanitizeImageUrl(context?.productImageUrl),
+    currency,
+    originalPrice: Number(row.original_price),
+    buyerId: row.buyer_id,
+    buyerName,
+    sellerId: row.seller_id,
+    sellerName,
+    offeredPrice,
+    counterPrice:
+      row.counter_price !== null && row.counter_price !== undefined
+        ? Number(row.counter_price)
+        : undefined,
+    message:
+      row.message ||
+      context?.message ||
+      formatOfferMessage(buyerName, productName, currency, offeredPrice, firstOfferNote),
+    sellerNote: row.seller_note ?? undefined,
+    messages: resolvedMessages,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function formatOfferMessage(
+  buyerName: string,
+  productName: string,
+  currency: string,
+  offeredPrice: number,
+  note?: string
+): string {
+  const base = `${buyerName} wants "${productName}" for ${currency} ${offeredPrice.toFixed(2)}.`;
+  const trimmedNote = note?.trim();
+  if (!trimmedNote) return base.slice(0, 600);
+  return `${base} Note: ${trimmedNote}`.slice(0, 600);
+}
+
+export async function loadMyBargains(client: typeof supabase = supabase): Promise<DbBargainRow[]> {
+  const res = await loadAccountBargains(client);
+  return res.bargains;
+}
+
+export async function fetchMyBargainOffers(_userId: string): Promise<BargainOffer[]> {
+  const rows = await loadMyBargains(supabase);
+  return rows.map((row) => mapBargainRow(row));
+}
+
+export async function createBargainOfferRecord(
+  userId: string,
+  buyerName: string,
+  payload: {
+    store: Store;
+    item: StoreItem;
+    offeredPrice: number;
+    note?: string;
+  }
+): Promise<BargainOffer> {
+  const safeBuyerName = (buyerName || 'Buyer').trim().slice(0, 100);
+  const safeImageUrl = sanitizeImageUrl(payload.item.imageUrls?.[0] || payload.item.imageUrl);
+  const safeCurrency = payload.item.currency || 'USD';
+  const safeNote = (payload.note || '').trim().slice(0, 600);
+
+  const bargain = await sendBargainToSupabase(supabase, {
+    storeId: payload.store.id,
+    storeName: payload.store.name,
+    productId: payload.item.id,
+    productTitle: payload.item.name,
+    sellerId: payload.store.ownerId,
+    originalPrice: Number(payload.item.price),
+    offeredPrice: Number(payload.offeredPrice),
+    currency: safeCurrency,
+    note: safeNote,
+  });
+
+  const message = formatOfferMessage(
+    safeBuyerName,
+    payload.item.name,
+    safeCurrency,
+    Number(bargain.offered_price),
+    safeNote
+  );
+
+  return mapBargainRow(bargain, {
+    storeName: payload.store.name,
+    productName: payload.item.name,
+    productImageUrl: safeImageUrl,
+    currency: safeCurrency,
+    buyerName: safeBuyerName,
+    sellerName: payload.store.ownerName || 'Seller',
+    message,
+    messages: [
+      {
+        id: `local-${bargain.id}-offer`,
+        bargainId: bargain.id,
+        senderId: userId,
+        messageType: 'offer',
+        price: Number(bargain.offered_price),
+        body: safeNote,
+        createdAt: bargain.created_at,
+      },
+    ],
+  });
+}
+
+async function logBargainMessage(
+  bargainId: string,
+  senderId: string,
+  messageType: BargainMessage['messageType'],
+  price?: number,
+  body = ''
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    bargain_id: bargainId,
+    sender_id: senderId,
+    message_type: messageType,
+    price: typeof price === 'number' && Number.isFinite(price) && price > 0 ? price : null,
+    body: body.slice(0, 600),
+  };
+  const { error } = await supabase.from('bargain_messages').insert(payload);
+  if (error && !isMissingTableError(error)) {
+    console.warn('bargain_messages insert skipped:', error.message);
+  }
+}
+
+export async function acceptBargainRpc(
+  bargainId: string
+): Promise<BargainOffer> {
+  const res = await acceptBargainOffer(supabase, bargainId);
+  if (!res.ok) {
+    throw new Error(res.message);
+  }
+  return mapBargainRow(res.bargain);
+}
+
+export async function sellerRespondToBargainOffer(
+  sellerId: string,
+  offerId: string,
+  action: 'approved' | 'rejected' | 'countered',
+  counterPrice?: number,
+  sellerNote?: string
+): Promise<BargainOffer> {
+  const trimmedNote = sellerNote ? sellerNote.trim().slice(0, 400) : '';
+  if (action === 'approved') {
+    const accepted = await acceptBargainRpc(offerId);
+    await logBargainMessage(offerId, sellerId, 'accept', accepted.offeredPrice, trimmedNote);
+    return accepted;
+  }
+
+  const patch: Record<string, unknown> = { status: action };
+  let roundedCounter: number | undefined;
+  if (action === 'countered') {
+    roundedCounter = Math.round(Number(counterPrice) * 100) / 100;
+    if (!Number.isFinite(roundedCounter) || roundedCounter <= 0 || roundedCounter > 999999999.99) {
+      throw new Error('Please enter a valid positive counter offer price.');
+    }
+    patch.counter_price = roundedCounter;
+  } else {
+    patch.counter_price = null;
+  }
+  if (trimmedNote) {
+    patch.seller_note = trimmedNote;
+  }
+
+  let { data, error } = await supabase
+    .from('bargains')
+    .update(patch)
+    .eq('id', offerId)
+    .eq('seller_id', sellerId)
+    .select()
+    .single();
+
+  if (error && 'seller_note' in patch && isMissingColumnError(error)) {
+    const { seller_note: _omit, ...fallbackPatch } = patch;
+    void _omit;
+    const retry = await supabase
+      .from('bargains')
+      .update(fallbackPatch)
+      .eq('id', offerId)
+      .eq('seller_id', sellerId)
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error) throw toSupabaseError(error, 'bargains');
+  await logBargainMessage(
+    offerId,
+    sellerId,
+    action === 'countered' ? 'counter' : 'reject',
+    roundedCounter,
+    trimmedNote
+  );
+  return mapBargainRow(data as DbBargainRow);
+}
+
+export async function buyerRespondToBargainOffer(
+  buyerId: string,
+  offerId: string,
+  action: 'accepted' | 'declined'
+): Promise<BargainOffer> {
+  if (action === 'accepted') {
+    const accepted = await acceptBargainRpc(offerId);
+    await logBargainMessage(offerId, buyerId, 'accept', accepted.counterPrice ?? accepted.offeredPrice);
+    return accepted;
+  }
+
+  const { data, error } = await supabase
+    .from('bargains')
+    .update({ status: action })
+    .eq('id', offerId)
+    .eq('buyer_id', buyerId)
+    .select()
+    .single();
+  if (error) throw toSupabaseError(error, 'bargains');
+  await logBargainMessage(offerId, buyerId, 'decline');
+  return mapBargainRow(data as DbBargainRow);
+}
+
+export async function deleteBargainOfferRecord(
+  userId: string,
+  offerId: string
+): Promise<void> {
+  const { error } = await supabase
+    .from('bargains')
+    .delete()
+    .eq('id', offerId)
+    .or(`buyer_id.eq.${userId},seller_id.eq.${userId}`);
+  if (error) throw toSupabaseError(error, 'bargains');
+}
+

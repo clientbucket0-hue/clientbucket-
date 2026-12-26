@@ -5,6 +5,13 @@ export type StoreStatus = 'approved' | 'hold' | 'removed' | 'banned';
 export type ReviewStatus = 'approved' | 'hold' | 'removed';
 export type ReportStatus = 'open' | 'resolved' | 'dismissed';
 export type FileKind = 'document' | 'image' | 'filter' | 'export';
+export type BargainStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'countered'
+  | 'accepted'
+  | 'declined';
 
 export const STORE_CATEGORIES = [
   'Spices & Food',
@@ -178,3 +185,37 @@ export interface PlaybookFlowchart {
     keywords: string[];
   }>;
 }
+
+export interface BargainMessage {
+  id: string;
+  bargainId: string;
+  senderId: string;
+  messageType: 'offer' | 'counter' | 'accept' | 'reject' | 'decline' | 'note';
+  price?: number;
+  body: string;
+  createdAt?: unknown;
+}
+
+export interface BargainOffer {
+  id: string;
+  storeId: string;
+  storeName: string;
+  productId: string;
+  productName: string;
+  productImageUrl?: string;
+  currency: string;
+  originalPrice: number;
+  buyerId: string;
+  buyerName: string;
+  sellerId: string;
+  sellerName: string;
+  offeredPrice: number;
+  counterPrice?: number;
+  message: string;
+  sellerNote?: string;
+  messages?: BargainMessage[];
+  status: BargainStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

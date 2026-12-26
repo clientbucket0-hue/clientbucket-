@@ -493,3 +493,343 @@ create policy "vendora_media_delete_own" on storage.objects
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
+-- ----------------------------------------------------------------------------
+-- 11. public_sales_stores + store_products + bargains + bargain_messages + RPC
+-- ----------------------------------------------------------------------------
+create table if not exists public.public_sales_stores (
+  id text primary key check (char_length(id) between 1 and 128),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  store_name text not null check (char_length(store_name) between 1 and 140),
+  slug text unique,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_public_sales_stores_owner_id on public.public_sales_stores(owner_id);
+create index if not exists idx_public_sales_stores_is_active on public.public_sales_stores(is_active);
+
+drop trigger if exists trg_public_sales_stores_updated_at on public.public_sales_stores;
+create trigger trg_public_sales_stores_updated_at
+  before update on public.public_sales_stores
+  for each row execute function public.handle_updated_at();
+
+alter table public.public_sales_stores enable row level security;
+
+drop policy if exists "public_sales_stores_select_active_or_own" on public.public_sales_stores;
+create policy "public_sales_stores_select_active_or_own" on public.public_sales_stores
+  for select to anon, authenticated
+  using (is_active = true or (select auth.uid()) = owner_id or public.is_admin());
+
+drop policy if exists "public_sales_stores_insert_own" on public.public_sales_stores;
+create policy "public_sales_stores_insert_own" on public.public_sales_stores
+  for insert to authenticated
+  with check ((select auth.uid()) = owner_id);
+
+drop policy if exists "public_sales_stores_update_own" on public.public_sales_stores;
+create policy "public_sales_stores_update_own" on public.public_sales_stores
+  for update to authenticated
+  using ((select auth.uid()) = owner_id or public.is_admin())
+  with check ((select auth.uid()) = owner_id or public.is_admin());
+
+drop policy if exists "public_sales_stores_delete_own" on public.public_sales_stores;
+create policy "public_sales_stores_delete_own" on public.public_sales_stores
+  for delete to authenticated
+  using ((select auth.uid()) = owner_id or public.is_admin());
+
+create table if not exists public.store_products (
+  id text primary key check (char_length(id) between 1 and 128),
+  store_id text not null references public.public_sales_stores(id) on delete cascade,
+  seller_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  title text not null check (char_length(title) between 1 and 160),
+  price numeric(12, 2) not null default 0 check (price >= 0),
+  currency text not null default 'USD' check (char_length(currency) between 1 and 10),
+  image_url text,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_store_products_store_id on public.store_products(store_id);
+create index if not exists idx_store_products_seller_id on public.store_products(seller_id);
+
+drop trigger if exists trg_store_products_updated_at on public.store_products;
+create trigger trg_store_products_updated_at
+  before update on public.store_products
+  for each row execute function public.handle_updated_at();
+
+alter table public.store_products enable row level security;
+
+drop policy if exists "store_products_select_active_or_own" on public.store_products;
+create policy "store_products_select_active_or_own" on public.store_products
+  for select to anon, authenticated
+  using (is_active = true or (select auth.uid()) = seller_id or public.is_admin());
+
+drop policy if exists "store_products_insert_own" on public.store_products;
+create policy "store_products_insert_own" on public.store_products
+  for insert to authenticated
+  with check (
+    (select auth.uid()) = seller_id
+    and exists (
+      select 1 from public.public_sales_stores ps
+      where ps.id = store_id and ps.owner_id = (select auth.uid())
+    )
+  );
+
+drop policy if exists "store_products_update_own" on public.store_products;
+create policy "store_products_update_own" on public.store_products
+  for update to authenticated
+  using ((select auth.uid()) = seller_id or public.is_admin())
+  with check ((select auth.uid()) = seller_id or public.is_admin());
+
+drop policy if exists "store_products_delete_own" on public.store_products;
+create policy "store_products_delete_own" on public.store_products
+  for delete to authenticated
+  using ((select auth.uid()) = seller_id or public.is_admin());
+
+create table if not exists public.bargains (
+  id uuid primary key default gen_random_uuid(),
+  store_id text not null references public.public_sales_stores(id) on delete cascade check (char_length(store_id) between 1 and 128),
+  product_id text not null references public.store_products(id) on delete cascade check (char_length(product_id) between 1 and 128),
+  buyer_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  seller_id uuid not null references auth.users(id) on delete cascade,
+  original_price numeric(12, 2) not null check (original_price > 0),
+  offered_price numeric(12, 2) not null check (offered_price > 0),
+  currency text not null default 'USD' check (char_length(currency) between 1 and 10),
+  counter_price numeric(12, 2) check (counter_price is null or counter_price > 0),
+  seller_note text check (seller_note is null or char_length(seller_note) <= 400),
+  status text not null default 'pending'
+    check (status in ('pending', 'approved', 'rejected', 'countered', 'accepted', 'declined')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.bargains
+  add column if not exists currency text not null default 'USD';
+
+create index if not exists idx_bargains_buyer_id on public.bargains(buyer_id);
+create index if not exists idx_bargains_seller_id on public.bargains(seller_id);
+create index if not exists idx_bargains_store_id on public.bargains(store_id);
+create index if not exists idx_bargains_status on public.bargains(status);
+
+drop trigger if exists trg_bargains_updated_at on public.bargains;
+create trigger trg_bargains_updated_at
+  before update on public.bargains
+  for each row execute function public.handle_updated_at();
+
+create or replace function public.protect_bargain_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  actor uuid := auth.uid();
+begin
+  if coalesce(auth.role(), '') in ('', 'service_role') then
+    return new;
+  end if;
+
+  if new.id is distinct from old.id
+     or new.store_id is distinct from old.store_id
+     or new.product_id is distinct from old.product_id
+     or new.buyer_id is distinct from old.buyer_id
+     or new.seller_id is distinct from old.seller_id
+     or new.original_price is distinct from old.original_price
+     or new.offered_price is distinct from old.offered_price
+     or new.currency is distinct from old.currency
+  then
+    raise exception 'Bargain identity and original terms cannot be modified.';
+  end if;
+
+  if actor = old.seller_id then
+    if old.status <> 'pending' then
+      raise exception 'Only pending offers can be responded to by the seller.';
+    end if;
+    if new.status not in ('approved', 'rejected', 'countered') then
+      raise exception 'Invalid seller response status.';
+    end if;
+    if new.status = 'countered' and (new.counter_price is null or new.counter_price <= 0) then
+      raise exception 'A valid positive counter price is required.';
+    end if;
+    if new.status <> 'countered' then
+      new.counter_price := null;
+    end if;
+    return new;
+  end if;
+
+  if actor = old.buyer_id then
+    if old.status <> 'countered' then
+      raise exception 'Buyers can only respond to counter offers.';
+    end if;
+    if new.status not in ('accepted', 'declined') then
+      raise exception 'Invalid buyer response status.';
+    end if;
+    new.counter_price := old.counter_price;
+    new.seller_note := old.seller_note;
+    return new;
+  end if;
+
+  raise exception 'Only the buyer or seller can update this bargain.';
+end;
+$$;
+
+drop trigger if exists trg_bargains_protect_update on public.bargains;
+create trigger trg_bargains_protect_update
+  before update on public.bargains
+  for each row execute function public.protect_bargain_update();
+
+alter table public.bargains enable row level security;
+
+drop policy if exists "bargains_select_party" on public.bargains;
+create policy "bargains_select_party" on public.bargains
+  for select to authenticated
+  using (
+    (select auth.uid()) = buyer_id
+    or (select auth.uid()) = seller_id
+    or public.is_admin()
+  );
+
+drop policy if exists "bargains_insert_buyer" on public.bargains;
+create policy "bargains_insert_buyer" on public.bargains
+  for insert to authenticated
+  with check (
+    (select auth.uid()) = buyer_id
+    and buyer_id <> seller_id
+    and status = 'pending'
+    and counter_price is null
+    and offered_price < original_price
+    and (
+      exists (
+        select 1
+        from public.public_sales_stores ps
+        where ps.id = store_id
+          and ps.owner_id = seller_id
+          and ps.is_active = true
+      )
+      or exists (
+        select 1
+        from public.stores s
+        where s.id::text = store_id
+          and s.user_id = seller_id
+          and s.status = 'approved'
+      )
+    )
+  );
+
+drop policy if exists "bargains_update_party" on public.bargains;
+create policy "bargains_update_party" on public.bargains
+  for update to authenticated
+  using (
+    (select auth.uid()) = buyer_id
+    or (select auth.uid()) = seller_id
+  )
+  with check (
+    (select auth.uid()) = buyer_id
+    or (select auth.uid()) = seller_id
+  );
+
+drop policy if exists "bargains_delete_party" on public.bargains;
+create policy "bargains_delete_party" on public.bargains
+  for delete to authenticated
+  using (
+    (select auth.uid()) = buyer_id
+    or (select auth.uid()) = seller_id
+    or public.is_admin()
+  );
+
+create table if not exists public.bargain_messages (
+  id uuid primary key default gen_random_uuid(),
+  bargain_id uuid not null references public.bargains(id) on delete cascade,
+  sender_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  message_type text not null default 'offer'
+    check (message_type in ('offer', 'counter', 'accept', 'reject', 'decline', 'note')),
+  price numeric(12, 2) check (price is null or price > 0),
+  body text not null default '' check (char_length(body) <= 600),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_bargain_messages_bargain_id on public.bargain_messages(bargain_id);
+create index if not exists idx_bargain_messages_sender_id on public.bargain_messages(sender_id);
+
+alter table public.bargain_messages enable row level security;
+
+drop policy if exists "bargain_messages_select_party" on public.bargain_messages;
+create policy "bargain_messages_select_party" on public.bargain_messages
+  for select to authenticated
+  using (
+    public.is_admin()
+    or exists (
+      select 1 from public.bargains b
+      where b.id = bargain_id
+        and (b.buyer_id = (select auth.uid()) or b.seller_id = (select auth.uid()))
+    )
+  );
+
+drop policy if exists "bargain_messages_insert_party" on public.bargain_messages;
+create policy "bargain_messages_insert_party" on public.bargain_messages
+  for insert to authenticated
+  with check (
+    (select auth.uid()) = sender_id
+    and exists (
+      select 1 from public.bargains b
+      where b.id = bargain_id
+        and (b.buyer_id = (select auth.uid()) or b.seller_id = (select auth.uid()))
+    )
+  );
+
+create or replace function public.accept_bargain(p_bargain_id uuid)
+returns public.bargains
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_row public.bargains%rowtype;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required to accept a bargain.';
+  end if;
+
+  select * into v_row
+  from public.bargains
+  where id = p_bargain_id
+  for update;
+
+  if not found then
+    raise exception 'Bargain offer not found.';
+  end if;
+
+  if v_uid = v_row.seller_id and v_row.status = 'pending' then
+    update public.bargains
+    set status = 'approved',
+        counter_price = null,
+        updated_at = now()
+    where id = p_bargain_id
+    returning * into v_row;
+    return v_row;
+  end if;
+
+  if v_uid = v_row.buyer_id and v_row.status = 'countered' then
+    update public.bargains
+    set status = 'accepted',
+        updated_at = now()
+    where id = p_bargain_id
+    returning * into v_row;
+    return v_row;
+  end if;
+
+  raise exception 'You are not permitted to accept this bargain in its current state.';
+end;
+$$;
+
+revoke all on function public.accept_bargain(uuid) from public;
+grant execute on function public.accept_bargain(uuid) to authenticated;
+
+grant select on public.public_sales_stores, public.store_products to anon, authenticated;
+grant insert, update, delete on public.public_sales_stores, public.store_products to authenticated;
+
+revoke all on public.bargains, public.bargain_messages from anon;
+grant select, insert, update, delete on public.bargains to authenticated;
+grant select, insert on public.bargain_messages to authenticated;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookmarkPlus,
+  Handshake,
   Plus,
   Settings,
   Store as StoreIcon,
@@ -11,11 +12,13 @@ import { DEFAULT_AI_SKILLS } from './data/showcase';
 import type {
   AiDecision,
   AiSkill,
+  BargainOffer,
   Language,
   PlaybookFlowchart,
   Report,
   Review,
   Store,
+  StoreItem,
   SurfaceMode,
   UserFile,
 } from './types';
@@ -32,6 +35,7 @@ import { StoreEditorModal } from './components/StoreEditorModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { MyFilesDrawer } from './components/MyFilesDrawer';
 import { AiStudioModal } from './components/AiStudioModal';
+import { BargainOffersDrawer } from './components/BargainOffersDrawer';
 import SignIn from './pages/SignIn';
 import SignUp from './pages/SignUp';
 import Dashboard from './pages/Dashboard';
@@ -42,9 +46,12 @@ import { getPostLoginRoute, getUserRole } from './lib/authRedirect';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { supabase } from './supabaceClient.js';
 import {
+  buyerRespondToBargainOffer,
   createAiDecisionRecord,
+  createBargainOfferRecord,
   createReportRecord,
   createReviewRecord,
+  deleteBargainOfferRecord,
   deleteStoreRecord,
   deleteUserFileRecord,
   fetchAdminDecisions,
@@ -53,18 +60,22 @@ import {
   fetchAdminReports,
   fetchAiSkills,
   fetchApprovedStores,
+  fetchMyBargainOffers,
   fetchMyStores,
   fetchProfile,
+  fetchPublicSalesStores,
   fetchStoreReviews,
   fetchUserDecisions,
   fetchUserFiles,
   fetchUserReports,
+  formatOfferMessage,
   insertAiSkillRecord,
   moderateReviewRecord,
   moderateStoreRecord,
   resolveReportRecord,
   saveFilterRecord,
   saveStoreRecord,
+  sellerRespondToBargainOffer,
   updateAiDecisionRecord,
   uploadUserFileRecord,
   upsertProfile,
@@ -133,6 +144,8 @@ export default function App() {
   const [aiSkills, setAiSkills] = useState<AiSkill[]>(DEFAULT_AI_SKILLS);
   const [aiDecisions, setAiDecisions] = useState<AiDecision[]>([]);
   const [playbook, setPlaybook] = useState<PlaybookFlowchart | null>(null);
+  const [bargainOffers, setBargainOffers] = useState<BargainOffer[]>([]);
+  const [bargainsLoading, setBargainsLoading] = useState(false);
 
   // Street filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -152,6 +165,7 @@ export default function App() {
   const [editorMode, setEditorMode] = useState<'add' | 'manage' | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
   const [aiStudioOpen, setAiStudioOpen] = useState(false);
+  const [bargainsOpen, setBargainsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const t = TRANSLATIONS[language];
@@ -265,11 +279,36 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load approved public stores & public AI skills from Supabase
+  // Load approved public stores (+ active public_sales_stores) & public AI skills from Supabase
   const loadPublicData = useCallback(async () => {
     try {
-      const supaStores = await fetchApprovedStores();
-      setLiveStores(supaStores);
+      const [supaStores, salesStores] = await Promise.all([
+        fetchApprovedStores(),
+        fetchPublicSalesStores().catch(() => []),
+      ]);
+      const byId = new Map<string, Store>();
+      for (const s of supaStores) byId.set(s.id, s);
+      for (const ps of salesStores) {
+        if (!byId.has(ps.id)) {
+          byId.set(ps.id, {
+            id: ps.id,
+            ownerId: ps.owner_id,
+            ownerName: ps.slug || 'Seller',
+            name: ps.store_name,
+            tagline: 'Public sales storefront',
+            description: `Browse offerings from ${ps.store_name}.`,
+            category: 'Crafts & Gifts',
+            country: 'India',
+            interiorTheme: 'paper',
+            hasOfflineStore: false,
+            items: [],
+            categoryClips: [],
+            status: 'approved',
+            ageConfirmedOver12: true,
+          });
+        }
+      }
+      setLiveStores(Array.from(byId.values()));
     } catch (err) {
       console.warn('Public stores load skipped:', err);
       setLiveStores([]);
@@ -344,6 +383,60 @@ export default function App() {
     loadPrivateData().catch(() => {});
   }, [loadPrivateData]);
 
+  const loadBargainOffers = useCallback(async () => {
+    if (!supabaseUser) {
+      setBargainOffers([]);
+      return;
+    }
+    setBargainsLoading(true);
+    try {
+      const list = await fetchMyBargainOffers(supabaseUser.id);
+      setBargainOffers(list);
+    } catch (err) {
+      console.warn('Bargain offers load skipped (run latest supabase/schema.sql):', err);
+      setBargainOffers([]);
+    } finally {
+      setBargainsLoading(false);
+    }
+  }, [supabaseUser]);
+
+  useEffect(() => {
+    loadBargainOffers().catch(() => {});
+  }, [loadBargainOffers]);
+
+  useEffect(() => {
+    if (!supabaseUser) return;
+    const channel = supabase
+      .channel(`bargains-${supabaseUser.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bargains' },
+        () => {
+          loadBargainOffers().catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'bargain_messages' },
+        () => {
+          loadBargainOffers().catch(() => {});
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabaseUser, loadBargainOffers]);
+
+  const bargainActionCount = useMemo(() => {
+    if (!supabaseUser) return 0;
+    return bargainOffers.filter(
+      (o) =>
+        (o.sellerId === supabaseUser.id && o.status === 'pending') ||
+        (o.buyerId === supabaseUser.id && o.status === 'countered')
+    ).length;
+  }, [bargainOffers, supabaseUser]);
+
   // Combined Shop Street catalog (live approved stores + user's own hold stores)
   const allStreetStores = useMemo(() => {
     const map = new Map<string, Store>();
@@ -355,6 +448,33 @@ export default function App() {
     }
     return Array.from(map.values());
   }, [liveStores, myStores]);
+
+  // Enrich minimal bargains rows with store/product display details when available
+  const enrichedBargainOffers = useMemo(() => {
+    const storeMap = new Map<string, Store>();
+    for (const s of allStreetStores) storeMap.set(s.id, s);
+    return bargainOffers.map((offer) => {
+      const store = storeMap.get(offer.storeId);
+      const item = store?.items?.find((it) => it.id === offer.productId);
+      const storeName = store?.name || offer.storeName;
+      const productName = item?.name || offer.productName;
+      const currency = item?.currency || offer.currency || 'USD';
+      const productImageUrl = item?.imageUrls?.[0] || item?.imageUrl || offer.productImageUrl;
+      const sellerName = store?.ownerName || offer.sellerName;
+      return {
+        ...offer,
+        storeName,
+        productName,
+        currency,
+        productImageUrl,
+        sellerName,
+        message:
+          offer.message && !offer.message.includes('Product ')
+            ? offer.message
+            : formatOfferMessage(offer.buyerName, productName, currency, offer.offeredPrice),
+      };
+    });
+  }, [bargainOffers, allStreetStores]);
 
   const activeStore = useMemo(
     () => (activeStoreId ? allStreetStores.find((s) => s.id === activeStoreId) || null : null),
@@ -698,6 +818,83 @@ export default function App() {
     await createReportRecord(activeSupaUser.id, { targetType, targetId, targetName, reason, details });
     notify('Report submitted for moderation review.');
     await loadPrivateData();
+  };
+
+  // Bargain Offer handlers (buyer <-> seller)
+  const handleCreateBargainOffer = async (
+    store: Store,
+    item: StoreItem,
+    offeredPrice: number,
+    note?: string
+  ) => {
+    const activeSupaUser = supabaseUser || (await supabase.auth.getSession()).data.session?.user || null;
+    if (!activeSupaUser) {
+      throw new Error('Please sign in to send a bargain offer.');
+    }
+    const buyerName = (activeSupaUser.email?.split('@')[0] || 'Buyer').slice(0, 100);
+    const created = await createBargainOfferRecord(activeSupaUser.id, buyerName, {
+      store,
+      item,
+      offeredPrice,
+      note,
+    });
+    setBargainOffers((prev) => [created, ...prev.filter((o) => o.id !== created.id)]);
+    notify(`Bargain offer sent for "${item.name}".`);
+  };
+
+  const handleSellerRespondBargain = async (
+    offer: BargainOffer,
+    action: 'approved' | 'rejected' | 'countered',
+    counterPrice?: number,
+    sellerNote?: string
+  ) => {
+    if (!supabaseUser) return;
+    const updated = await sellerRespondToBargainOffer(
+      supabaseUser.id,
+      offer.id,
+      action,
+      counterPrice,
+      sellerNote
+    );
+    setBargainOffers((prev) =>
+      prev.map((o) =>
+        o.id === updated.id
+          ? { ...updated, messages: updated.messages ?? o.messages }
+          : o
+      )
+    );
+    loadBargainOffers().catch(() => {});
+    const label =
+      action === 'approved'
+        ? 'Offer approved.'
+        : action === 'rejected'
+          ? 'Offer rejected.'
+          : 'Counter offer sent to buyer.';
+    notify(label);
+  };
+
+  const handleBuyerRespondBargain = async (
+    offer: BargainOffer,
+    action: 'accepted' | 'declined'
+  ) => {
+    if (!supabaseUser) return;
+    const updated = await buyerRespondToBargainOffer(supabaseUser.id, offer.id, action);
+    setBargainOffers((prev) =>
+      prev.map((o) =>
+        o.id === updated.id
+          ? { ...updated, messages: updated.messages ?? o.messages }
+          : o
+      )
+    );
+    loadBargainOffers().catch(() => {});
+    notify(action === 'accepted' ? 'Counter offer accepted!' : 'Counter offer declined.');
+  };
+
+  const handleDeleteBargainOffer = async (offerId: string) => {
+    if (!supabaseUser) return;
+    await deleteBargainOfferRecord(supabaseUser.id, offerId);
+    setBargainOffers((prev) => prev.filter((o) => o.id !== offerId));
+    notify('Offer removed.');
   };
 
   // Save current shop street filter into user_files (Supabase only)
@@ -1087,6 +1284,29 @@ export default function App() {
                   <StoreIcon className="w-4 h-4 text-[var(--cb-accent)]" />
                   {t.addStore}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    if (!supabaseUser) {
+                      notify('Please sign in to view bargain offers.');
+                      navigateToAuth('login');
+                      return;
+                    }
+                    setBargainsOpen(true);
+                  }}
+                  className="frosted-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-left cursor-pointer whitespace-nowrap"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Handshake className="w-4 h-4 text-[var(--cb-accent)]" />
+                    Bargain Offers
+                  </span>
+                  {bargainActionCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--cb-accent)] text-white tabular-nums">
+                      {bargainActionCount}
+                    </span>
+                  )}
+                </button>
               </div>
             </>
           )}
@@ -1146,11 +1366,17 @@ export default function App() {
             reviews={storeReviews}
             t={t}
             isAuthenticated={Boolean(supabaseUser)}
+            currentUserId={supabaseUser?.id ?? null}
+            currentUserName={(supabaseUser?.email?.split('@')[0] || 'Buyer').slice(0, 100)}
             onBack={backToStreet}
             onSubmitReview={handleSubmitReview}
             onSubmitReport={handleSubmitReport}
+            onCreateBargainOffer={handleCreateBargainOffer}
+            onBargainSent={() => {
+              loadBargainOffers().catch(() => {});
+            }}
             onRequireAuth={() => {
-              notify('Please sign in to submit a review or report.');
+              notify('Please sign in to continue.');
               navigateToAuth('login');
             }}
           />
@@ -1384,6 +1610,14 @@ export default function App() {
           setFilesOpen(true);
         }}
         onOpenAiStudio={() => setAiStudioOpen(true)}
+        onOpenBargains={() => {
+          if (!supabaseUser) {
+            navigateToAuth('login');
+            return;
+          }
+          setBargainsOpen(true);
+        }}
+        bargainBadgeCount={bargainActionCount}
       />
 
       {/* Add / Manage Store Modal (Only logged-in users can create or manage a shop) */}
@@ -1438,6 +1672,18 @@ export default function App() {
         onAnswerQuestion={handleAnswerQuestion}
         onResolveReport={handleResolveReport}
         onBuildPlaybook={handleBuildPlaybook}
+      />
+
+      {/* Bargain Offers Inbox Drawer (Seller received + Buyer sent) */}
+      <BargainOffersDrawer
+        open={bargainsOpen}
+        currentUserId={supabaseUser?.id ?? null}
+        offers={enrichedBargainOffers}
+        loading={bargainsLoading}
+        onClose={() => setBargainsOpen(false)}
+        onSellerRespond={handleSellerRespondBargain}
+        onBuyerRespond={handleBuyerRespondBargain}
+        onDeleteOffer={handleDeleteBargainOffer}
       />
 
       {/* Toast Notification */}
