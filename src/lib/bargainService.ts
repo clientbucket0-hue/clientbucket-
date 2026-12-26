@@ -140,57 +140,8 @@ export async function sendBargainOffer(
     };
   }
 
-  // Only attempt store upsert when missing so buyers never overwrite an existing seller store
-  const { data: existingStore } = await supabase
-    .from('public_sales_stores')
-    .select('id')
-    .eq('id', safeStoreId)
-    .maybeSingle();
-
-  if (!existingStore) {
-    const { error: storeError } = await supabase
-      .from('public_sales_stores')
-      .upsert(
-        {
-          id: safeStoreId,
-          owner_id: sellerId,
-          store_name: String(storeName || 'ClientBucket Store').slice(0, 140),
-          is_active: true,
-        },
-        { onConflict: 'id' }
-      );
-    if (storeError && storeError.code !== '42501' && !isMissingTable(storeError)) {
-      return { ok: false, step: 'public_sales_stores', message: storeError.message };
-    }
-  }
-
-  // Only attempt product upsert when missing so buyers never overwrite an existing product price
-  const { data: existingProduct } = await supabase
-    .from('store_products')
-    .select('id')
-    .eq('id', safeProductId)
-    .maybeSingle();
-
-  if (!existingProduct) {
-    const { error: productError } = await supabase
-      .from('store_products')
-      .upsert(
-        {
-          id: safeProductId,
-          store_id: safeStoreId,
-          seller_id: sellerId,
-          title: String(productTitle || 'Item').slice(0, 160),
-          price: Math.max(0, basePrice),
-          currency: safeCurrency,
-          is_active: true,
-        },
-        { onConflict: 'id' }
-      );
-    if (productError && productError.code !== '42501' && !isMissingTable(productError)) {
-      return { ok: false, step: 'store_products', message: productError.message };
-    }
-  }
-
+  // Buyers must not upsert another seller's store/product rows under RLS.
+  // Insert directly into bargains; if FK 23503 occurs, ask the server-side RPC to sync from public.stores.
   const insertPayload = {
     store_id: safeStoreId,
     product_id: safeProductId,
@@ -202,28 +153,42 @@ export async function sendBargainOffer(
     status: 'pending',
   };
 
-  let { data: bargain, error: bargainError } = await supabase
-    .from('bargains')
-    .insert(insertPayload)
-    .select('*')
-    .single();
-
-  if (bargainError && isMissingColumn(bargainError)) {
-    const { currency: _omitCurrency, ...fallbackPayload } = insertPayload;
-    void _omitCurrency;
-    const retry = await supabase
+  const runBargainInsert = async (row: Record<string, unknown>) => {
+    let res = await supabase
       .from('bargains')
-      .insert(fallbackPayload)
+      .insert(row)
       .select('*')
       .single();
-    bargain = retry.data;
-    bargainError = retry.error;
+
+    if (res.error && isMissingColumn(res.error)) {
+      const { currency: _omitCurrency, ...fallbackPayload } = row;
+      void _omitCurrency;
+      res = await supabase
+        .from('bargains')
+        .insert(fallbackPayload)
+        .select('*')
+        .single();
+    }
+    return res;
+  };
+
+  let { data: bargain, error: bargainError } = await runBargainInsert(insertPayload);
+
+  if (bargainError?.code === '23503') {
+    const { data: synced, error: syncErr } = await supabase.rpc('sync_approved_store_for_bargain', {
+      p_store_id: safeStoreId,
+    });
+    if (!syncErr && synced) {
+      const retry = await runBargainInsert(insertPayload);
+      bargain = retry.data;
+      bargainError = retry.error;
+    }
   }
 
   if (bargainError || !bargain) {
     const message =
       bargainError?.code === '23503'
-        ? 'This store is not yet synced for bargaining. Ask the seller to re-save their store.'
+        ? 'Run Section 12 of supabase/schema.sql in your Supabase SQL Editor to sync existing stores into public_sales_stores and store_products.'
         : bargainError?.message || 'Unable to create bargain offer.';
     return { ok: false, step: 'bargains', message };
   }

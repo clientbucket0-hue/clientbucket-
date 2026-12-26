@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Flag,
   Globe,
-  Handshake,
   Mail,
   MapPin,
   Navigation,
@@ -18,15 +17,12 @@ import {
 import type { Review, Store, StoreInteriorTheme, StoreItem } from '../types';
 import type { Translations } from '../lib/i18n';
 import { VendoraMediaUploader } from './VendoraMediaUploader';
-import { supabase } from '../supabaceClient.js';
 
 interface StoreDetailViewProps {
   store: Store;
   reviews: Review[];
   t: Translations;
   isAuthenticated?: boolean;
-  currentUserId?: string | null;
-  currentUserName?: string;
   onBack: () => void;
   onSubmitReview: (
     store: Store,
@@ -35,13 +31,6 @@ interface StoreDetailViewProps {
     imageUrl?: string
   ) => Promise<{ status: Review['status']; reason?: string } | void>;
   onSubmitReport: (targetType: 'store' | 'review', targetId: string, targetName: string, reason: string, details: string) => Promise<void>;
-  onCreateBargainOffer?: (
-    store: Store,
-    item: StoreItem,
-    offeredPrice: number,
-    note?: string
-  ) => Promise<void>;
-  onBargainSent?: () => void;
   onRequireAuth: () => void;
 }
 
@@ -56,13 +45,9 @@ export function StoreDetailView({
   reviews,
   t,
   isAuthenticated = false,
-  currentUserId = null,
-  currentUserName = 'Buyer',
   onBack,
   onSubmitReview,
   onSubmitReport,
-  onCreateBargainOffer,
-  onBargainSent,
   onRequireAuth,
 }: StoreDetailViewProps) {
   const [interiorTheme, setInteriorTheme] = useState<StoreInteriorTheme>(store.interiorTheme || 'paper');
@@ -92,15 +77,6 @@ export function StoreDetailView({
   const [reportDetails, setReportDetails] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
   const [reportDone, setReportDone] = useState('');
-
-  // Bargain offer modal state
-  const [bargainItem, setBargainItem] = useState<StoreItem | null>(null);
-  const [bargainPrice, setBargainPrice] = useState('');
-  const [bargainNote, setBargainNote] = useState('');
-  const [bargainBusy, setBargainBusy] = useState(false);
-  const [bargainFeedback, setBargainFeedback] = useState('');
-
-  const isStoreOwner = Boolean(currentUserId && currentUserId === store.ownerId);
 
   const getItemGallery = (item: StoreItem): string[] => {
     const raw = [
@@ -209,201 +185,6 @@ export function StoreDetailView({
       setReportDone(getErrMsg(err, 'Unable to submit report.'));
     } finally {
       setReportBusy(false);
-    }
-  };
-
-  const openBargainModal = (item: StoreItem) => {
-    if (!isAuthenticated) {
-      onRequireAuth();
-      return;
-    }
-    setBargainItem(item);
-    const suggested = Math.max(0.01, Number(item.price) * 0.85);
-    setBargainPrice(suggested.toFixed(2));
-    setBargainNote('');
-    setBargainFeedback('');
-  };
-
-  const handleBargainSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    console.log('CLICKED SEND OFFER', {
-      hasSupabase: typeof supabase !== 'undefined',
-      product: bargainItem,
-      offer: bargainPrice,
-    });
-
-    if (!bargainItem) {
-      setBargainFeedback('DEBUG: No product selected.');
-      return;
-    }
-
-    const offered = Math.round(Number(bargainPrice) * 100) / 100;
-    const listed = Math.round(Number(bargainItem.price) * 100) / 100;
-    if (!Number.isFinite(offered) || offered <= 0 || offered > 999999999.99) {
-      setBargainFeedback('Please enter a valid positive offer price.');
-      return;
-    }
-    if (listed > 0 && offered >= listed) {
-      setBargainFeedback(`Offer must be lower than ${bargainItem.currency} ${listed.toFixed(2)}.`);
-      return;
-    }
-
-    setBargainBusy(true);
-    setBargainFeedback('DEBUG: Send Offer handler running...');
-    try {
-      const { data: authData, error: authErr } = await supabase.auth.getUser();
-      const buyer = authData?.user;
-      if (authErr || !buyer) {
-        console.error('auth.getUser error:', authErr);
-        setBargainFeedback(`Failed at auth: ${authErr?.message || 'Please sign in before sending an offer.'}`);
-        onRequireAuth();
-        return;
-      }
-      if (!store.ownerId) {
-        setBargainFeedback('Failed at seller_id: Store owner_id is missing.');
-        return;
-      }
-      if (buyer.id === store.ownerId) {
-        setBargainFeedback('Failed at self_offer: You cannot bargain on your own item.');
-        return;
-      }
-
-      const safeStoreId = String(store.id || `store-${store.ownerId}`).slice(0, 128);
-      const safeProductId = String(bargainItem.id || `item-${Date.now()}`).slice(0, 128);
-      const safeCurrency = String(bargainItem.currency || 'USD').slice(0, 10);
-      const safeNote = bargainNote.trim().slice(0, 600);
-
-      // 1. public_sales_stores (check first so buyers don't overwrite an existing seller store)
-      const { data: existingStore, error: storeReadErr } = await supabase
-        .from('public_sales_stores')
-        .select('id')
-        .eq('id', safeStoreId)
-        .maybeSingle();
-      if (storeReadErr) {
-        console.error('public_sales_stores select error:', storeReadErr);
-      }
-      if (!existingStore) {
-        const { error: storeErr } = await supabase
-          .from('public_sales_stores')
-          .upsert(
-            {
-              id: safeStoreId,
-              owner_id: store.ownerId,
-              store_name: (store.name || 'ClientBucket Store').slice(0, 140),
-              is_active: true,
-            },
-            { onConflict: 'id' }
-          );
-        if (storeErr) {
-          console.error('public_sales_stores upsert error:', storeErr);
-          if (storeErr.code !== '42501') {
-            setBargainFeedback(`Failed at public_sales_stores (${storeErr.code || 'err'}): ${storeErr.message}`);
-            return;
-          }
-        }
-      }
-
-      // 2. store_products (check first so buyers don't overwrite an existing seller product price)
-      const { data: existingProduct, error: prodReadErr } = await supabase
-        .from('store_products')
-        .select('id')
-        .eq('id', safeProductId)
-        .maybeSingle();
-      if (prodReadErr) {
-        console.error('store_products select error:', prodReadErr);
-      }
-      if (!existingProduct) {
-        const { error: prodErr } = await supabase
-          .from('store_products')
-          .upsert(
-            {
-              id: safeProductId,
-              store_id: safeStoreId,
-              seller_id: store.ownerId,
-              title: (bargainItem.name || 'Item').slice(0, 160),
-              price: Math.max(0, listed),
-              currency: safeCurrency,
-              is_active: true,
-            },
-            { onConflict: 'id' }
-          );
-        if (prodErr) {
-          console.error('store_products upsert error:', prodErr);
-          if (prodErr.code !== '42501') {
-            setBargainFeedback(`Failed at store_products (${prodErr.code || 'err'}): ${prodErr.message}`);
-            return;
-          }
-        }
-      }
-
-      // 3. bargains insert
-      const bargainPayload = {
-        store_id: safeStoreId,
-        product_id: safeProductId,
-        buyer_id: buyer.id,
-        seller_id: store.ownerId,
-        original_price: listed,
-        offered_price: offered,
-        currency: safeCurrency,
-        status: 'pending',
-      };
-      let { data: bargainRow, error: bargainErr } = await supabase
-        .from('bargains')
-        .insert(bargainPayload)
-        .select('*')
-        .single();
-
-      if (bargainErr && (bargainErr.code === '42703' || bargainErr.code === 'PGRST204')) {
-        console.error('bargains insert currency retry:', bargainErr);
-        const { currency: _omit, ...fallbackPayload } = bargainPayload;
-        void _omit;
-        const retry = await supabase
-          .from('bargains')
-          .insert(fallbackPayload)
-          .select('*')
-          .single();
-        bargainRow = retry.data;
-        bargainErr = retry.error;
-      }
-
-      if (bargainErr || !bargainRow) {
-        console.error('bargains insert error:', bargainErr);
-        setBargainFeedback(
-          `Failed at bargains (${bargainErr?.code || 'err'}): ${bargainErr?.message || 'No row returned.'}`
-        );
-        return;
-      }
-
-      // 4. bargain_messages insert
-      const { error: msgErr } = await supabase
-        .from('bargain_messages')
-        .insert({
-          bargain_id: bargainRow.id,
-          sender_id: buyer.id,
-          message_type: 'offer',
-          price: offered,
-          body: safeNote || `Offered ${safeCurrency} ${offered.toFixed(2)}`,
-        })
-        .select('*')
-        .single();
-
-      if (msgErr) {
-        console.error('bargain_messages insert error:', msgErr);
-        setBargainFeedback(`Failed at bargain_messages (${msgErr.code || 'err'}): ${msgErr.message}`);
-        return;
-      }
-
-      onBargainSent?.();
-      setBargainFeedback(`Offer saved to Supabase! (bargain id: ${String(bargainRow.id).slice(0, 8)})`);
-      window.setTimeout(() => {
-        setBargainItem(null);
-        setBargainFeedback('');
-      }, 1500);
-    } catch (err) {
-      console.error('Send Offer unexpected error:', err);
-      setBargainFeedback(`Error: ${getErrMsg(err, 'Unable to send bargain offer.')}`);
-    } finally {
-      setBargainBusy(false);
     }
   };
 
@@ -690,16 +471,6 @@ export function StoreDetailView({
                             <span className="text-[11px] text-[var(--cb-ink-subtle)] truncate">
                               {item.categoryClip}
                             </span>
-                            {onCreateBargainOffer && !isStoreOwner && Number(item.price) > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => openBargainModal(item)}
-                                className="frosted-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--cb-accent)] cursor-pointer shrink-0 whitespace-nowrap"
-                              >
-                                <Handshake className="w-3.5 h-3.5" />
-                                Bargain
-                              </button>
-                            )}
                           </div>
                         </div>
                       </div>
@@ -1096,135 +867,6 @@ export function StoreDetailView({
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 transition-colors cursor-pointer disabled:opacity-50"
               >
                 {reportBusy ? 'Sending...' : t.submitReport}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Bargain Offer Modal */}
-      {bargainItem && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setBargainItem(null)}
-        >
-          <form
-            onSubmit={handleBargainSubmit}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-[var(--cb-surface-solid)] border border-[var(--cb-border-strong)] shadow-2xl p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Handshake className="w-5 h-5 text-[var(--cb-accent)]" />
-                <h3 className="font-display text-2xl font-semibold">Make an Offer</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBargainItem(null)}
-                aria-label={t.close}
-                className="p-2 rounded-xl hover:bg-[var(--cb-surface-alt)] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3 p-3 rounded-2xl bg-white/75 border border-[var(--cb-border)]">
-              {getItemGallery(bargainItem)[0] && (
-                <img
-                  src={getItemGallery(bargainItem)[0]}
-                  alt={bargainItem.name}
-                  referrerPolicy="no-referrer"
-                  className="w-14 h-14 rounded-xl object-cover border border-[var(--cb-border)] shrink-0"
-                />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold truncate">{bargainItem.name}</p>
-                <p className="text-xs text-[var(--cb-ink-muted)] font-mono tabular-nums">
-                  Listed price: {bargainItem.currency} {Number(bargainItem.price).toFixed(2)}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[var(--cb-ink)]">
-                Your offer price ({bargainItem.currency})
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                max={Math.max(0.01, Number(bargainItem.price) - 0.01).toFixed(2)}
-                required
-                value={bargainPrice}
-                onChange={(e) => setBargainPrice(e.target.value)}
-                className="w-full rounded-xl px-3.5 py-2.5 text-sm font-mono bg-white border border-[var(--cb-border)] focus:outline-none focus:ring-2 focus:ring-[var(--cb-accent)]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[var(--cb-ink)]">
-                Optional note for {store.ownerName}
-              </label>
-              <textarea
-                value={bargainNote}
-                onChange={(e) => setBargainNote(e.target.value)}
-                rows={2}
-                maxLength={250}
-                placeholder="e.g., Buying today if you can do this price"
-                className="w-full rounded-xl px-3.5 py-2 text-sm bg-white border border-[var(--cb-border)] focus:outline-none focus:ring-2 focus:ring-[var(--cb-accent)]"
-              />
-            </div>
-
-            {/* Live message preview sent to seller */}
-            <div className="rounded-xl p-3 bg-[var(--cb-surface-alt)] border border-[var(--cb-border)] text-xs text-[var(--cb-ink-muted)]">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cb-ink-subtle)] mb-1">
-                Message sent to seller
-              </p>
-              <p className="text-[var(--cb-ink)] leading-relaxed">
-                {currentUserName} wants &ldquo;{bargainItem.name}&rdquo; for{' '}
-                <span className="font-mono font-semibold">
-                  {bargainItem.currency} {Number.isFinite(Number(bargainPrice)) && Number(bargainPrice) > 0 ? Number(bargainPrice).toFixed(2) : '0.00'}
-                </span>
-                .{bargainNote.trim() ? ` Note: ${bargainNote.trim()}` : ''}
-              </p>
-            </div>
-
-            {bargainFeedback && (
-              <div
-                className={`text-xs font-medium rounded-xl px-3 py-2 border break-words ${
-                  /failed|error|unable|must be|valid|sign in/i.test(bargainFeedback)
-                    ? 'text-rose-800 bg-rose-50 border-rose-200'
-                    : /saved/i.test(bargainFeedback)
-                      ? 'text-emerald-900 bg-emerald-50 border-emerald-200'
-                      : 'text-[var(--cb-ink)] bg-[var(--cb-surface-alt)] border-[var(--cb-border)]'
-                }`}
-                role="alert"
-              >
-                {bargainFeedback}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBargainItem(null)}
-                className="frosted-btn px-4 py-2 rounded-xl text-xs font-medium cursor-pointer"
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="submit"
-                disabled={bargainBusy}
-                onClick={() => {
-                  console.log('CLICKED SEND OFFER', {
-                    hasSupabase: typeof supabase !== 'undefined',
-                    product: bargainItem,
-                    offer: bargainPrice,
-                  });
-                }}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[var(--cb-accent)] hover:bg-[var(--cb-accent-hover)] transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {bargainBusy ? 'Sending...' : 'Send Offer'}
               </button>
             </div>
           </form>

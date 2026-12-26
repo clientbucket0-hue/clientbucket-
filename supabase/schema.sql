@@ -833,3 +833,137 @@ grant insert, update, delete on public.public_sales_stores, public.store_product
 revoke all on public.bargains, public.bargain_messages from anon;
 grant select, insert, update, delete on public.bargains to authenticated;
 grant select, insert on public.bargain_messages to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 12. Auto-sync public.stores -> public_sales_stores & store_products
+--     (Keeps buyer RLS locked down so buyers never write to store/product tables)
+-- ----------------------------------------------------------------------------
+create or replace function public.sync_one_approved_store(p_store_row public.stores)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_item jsonb;
+  v_item_id text;
+  v_item_title text;
+  v_item_price numeric(12, 2);
+  v_item_currency text;
+  v_slug text;
+begin
+  v_slug := trim(both '-' from lower(regexp_replace(coalesce(p_store_row.name, 'store'), '[^a-zA-Z0-9]+', '-', 'g')))
+            || '-' || left(p_store_row.id::text, 8);
+
+  insert into public.public_sales_stores (id, owner_id, store_name, slug, is_active)
+  values (
+    p_store_row.id::text,
+    p_store_row.user_id,
+    left(coalesce(nullif(trim(p_store_row.name), ''), 'ClientBucket Store'), 140),
+    v_slug,
+    (p_store_row.status = 'approved')
+  )
+  on conflict (id) do update
+    set store_name = excluded.store_name,
+        owner_id   = excluded.owner_id,
+        is_active  = excluded.is_active,
+        updated_at = now();
+
+  if jsonb_typeof(coalesce(p_store_row.items, '[]'::jsonb)) = 'array' then
+    for v_item in select value from jsonb_array_elements(coalesce(p_store_row.items, '[]'::jsonb))
+    loop
+      v_item_id := left(coalesce(nullif(trim(v_item->>'id'), ''), ''), 128);
+      if v_item_id = '' then
+        continue;
+      end if;
+
+      v_item_title := left(coalesce(nullif(trim(v_item->>'name'), ''), 'Item'), 160);
+      v_item_currency := left(coalesce(nullif(trim(v_item->>'currency'), ''), 'USD'), 10);
+      begin
+        v_item_price := greatest(0, round(coalesce((v_item->>'price')::numeric, 0), 2));
+      exception when others then
+        v_item_price := 0;
+      end;
+
+      insert into public.store_products (id, store_id, seller_id, title, price, currency, is_active)
+      values (
+        v_item_id,
+        p_store_row.id::text,
+        p_store_row.user_id,
+        v_item_title,
+        v_item_price,
+        v_item_currency,
+        (p_store_row.status = 'approved')
+      )
+      on conflict (id) do update
+        set title      = excluded.title,
+            price      = excluded.price,
+            currency   = excluded.currency,
+            is_active  = excluded.is_active,
+            updated_at = now();
+    end loop;
+  end if;
+end;
+$$;
+
+create or replace function public.trg_sync_store_to_sales_catalog()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.sync_one_approved_store(new);
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_stores_sync_sales_catalog on public.stores;
+create trigger trg_stores_sync_sales_catalog
+  after insert or update on public.stores
+  for each row execute function public.trg_sync_store_to_sales_catalog();
+
+-- Safe RPC callable by authenticated buyers if a legacy store hasn't synced yet.
+-- Always reads authoritative owner_id and product prices from public.stores.
+create or replace function public.sync_approved_store_for_bargain(p_store_id text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_store public.stores%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required.';
+  end if;
+
+  select * into v_store
+  from public.stores
+  where id::text = p_store_id
+    and status = 'approved'
+  limit 1;
+
+  if not found then
+    return false;
+  end if;
+
+  perform public.sync_one_approved_store(v_store);
+  return true;
+end;
+$$;
+
+revoke all on function public.sync_approved_store_for_bargain(text) from public;
+grant execute on function public.sync_approved_store_for_bargain(text) to authenticated;
+
+-- One-time backfill for all existing stores already in public.stores
+do $$
+declare
+  v_store public.stores%rowtype;
+begin
+  for v_store in select * from public.stores loop
+    perform public.sync_one_approved_store(v_store);
+  end loop;
+end;
+$$;
+

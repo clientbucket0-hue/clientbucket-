@@ -1,4 +1,4 @@
-import { FolderLock, Handshake, LogOut, ShieldCheck, X } from 'lucide-react';
+import { FolderLock, LogOut, ShieldCheck, X } from 'lucide-react';
 import type { Language, SurfaceMode } from '../types';
 import type { Translations } from '../lib/i18n';
 
@@ -25,8 +25,6 @@ interface SettingsDrawerProps {
   onSignOutSupabase: () => void;
   onOpenFiles: () => void;
   onOpenAiStudio: () => void;
-  onOpenBargains?: () => void;
-  bargainBadgeCount?: number;
 }
 
 export function SettingsDrawer({
@@ -52,8 +50,6 @@ export function SettingsDrawer({
   onSignOutSupabase,
   onOpenFiles,
   onOpenAiStudio,
-  onOpenBargains,
-  bargainBadgeCount = 0,
 }: SettingsDrawerProps) {
   if (!open) return null;
 
@@ -295,26 +291,6 @@ export function SettingsDrawer({
             <ShieldCheck className="w-4 h-4 text-[var(--cb-accent)]" />
             {t.aiStudio}
           </button>
-          {onOpenBargains && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenBargains();
-              }}
-              className="frosted-btn w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-medium cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-3">
-                <Handshake className="w-4 h-4 text-[var(--cb-accent)]" />
-                Bargain Offers
-              </span>
-              {bargainBadgeCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--cb-accent)] text-white tabular-nums">
-                  {bargainBadgeCount}
-                </span>
-              )}
-            </button>
-          )}
         </section>
 
         {/* Policies & Disclaimers */}
